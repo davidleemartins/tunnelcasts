@@ -49,7 +49,11 @@ class LightPlayerHandle(private val player: LightAudioPlayer) : PlayerHandle {
     override fun pause() = player.pause()
     override fun stop() = player.stop()
     override fun seekTo(ms: Long) = player.seekTo(ms)
-    override fun skipBack() = player.skipBack()
-    override fun skipForward() = player.skipForward()
+    // The SDK dropped its timed skips, so the handle keeps the 15s jumps
+    // itself. seekTo clamps to the item's bounds.
+    override fun skipBack() = player.seekTo(player.positionMs.value - SKIP_INTERVAL_MS)
+    override fun skipForward() = player.seekTo(player.positionMs.value + SKIP_INTERVAL_MS)
     override fun release() = player.release()
 }
+
+private const val SKIP_INTERVAL_MS = 15_000L

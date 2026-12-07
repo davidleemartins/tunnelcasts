@@ -30,6 +30,7 @@ import com.thelightphone.sdk.audio.DefaultLightAudio
 import com.thelightphone.sdk.audio.LightAudio
 import com.thelightphone.sdk.audio.LightAudioPlayback
 import com.thelightphone.sdk.audio.LightAudioUsage
+import com.thelightphone.sdk.audio.LightPlayerSpec
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
 import com.thelightphone.sdk.ui.LightIcons
@@ -87,8 +88,10 @@ class PlayerViewModel(
                 controller.attach {
                     LightPlayerHandle(
                         audio.newPlayer(
-                            usage = LightAudioUsage.Speech,
-                            playback = LightAudioPlayback.Detached,
+                            LightPlayerSpec(
+                                usage = LightAudioUsage.Speech,
+                                playback = LightAudioPlayback.Detached,
+                            ),
                         ),
                     )
                 }

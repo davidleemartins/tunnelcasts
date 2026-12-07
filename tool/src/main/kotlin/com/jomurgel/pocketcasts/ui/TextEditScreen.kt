@@ -18,7 +18,7 @@ data class EditRequest(
     val title: String,
     val initialValue: String,
     val singleLine: Boolean = true,
-    val initialCaps: Boolean = false,
+    val autoCapitalize: Boolean = false,
 )
 
 /** Full-screen text editor with the Light keyboard; returns the edited value. */
@@ -41,7 +41,7 @@ class TextEditScreen(
                 onSubmit = { result -> goBack(result.toString()) },
                 onBack = { goBack(null) },
                 singleLine = request.singleLine,
-                initialCaps = request.initialCaps,
+                autoCapitalize = request.autoCapitalize,
                 modifier = Modifier.background(LightThemeTokens.colors.background),
             )
         }
