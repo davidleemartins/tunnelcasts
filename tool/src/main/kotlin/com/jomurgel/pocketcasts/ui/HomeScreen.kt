@@ -329,7 +329,8 @@ private fun HeaderControl(label: String, onClick: () -> Unit) {
         modifier = Modifier
             .lightClickable(onClick = onClick)
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .wrapContentSize(Alignment.Center)
+            // Start-aligned so a short label like "A-Z" doesn't drift away from its neighbour.
+            .wrapContentSize(Alignment.CenterStart)
             .padding(horizontal = 0.5f.gridUnitsAsDp()),
     )
 }
