@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.jomurgel.pocketcasts.data.BadgeMode
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.PodcastSort
@@ -43,6 +44,23 @@ class LibraryPrefsTest {
         assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), prefs.podcastOrder.first())
         prefs.togglePodcastDirection()
         assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = false), LibraryPrefs(store).podcastOrder.first())
+    }
+
+    @Test
+    fun `badge mode defaults to off and cycles unfinished, latest, off`() = withPrefs { prefs, store ->
+        assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
+        prefs.cycleBadgeMode()
+        assertEquals(BadgeMode.UNFINISHED, prefs.badgeMode.first())
+        prefs.cycleBadgeMode()
+        assertEquals(BadgeMode.LATEST, LibraryPrefs(store).badgeMode.first())
+        prefs.cycleBadgeMode()
+        assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
+    }
+
+    @Test
+    fun `an unknown stored badge mode reads as off`() = withPrefs { prefs, store ->
+        store.edit { it[stringPreferencesKey("podcast_badge")] = "SPARKLES" }
+        assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
     }
 
     @Test

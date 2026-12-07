@@ -2,8 +2,10 @@ package com.jomurgel.pocketcasts.data
 
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.data.db.PodcastDao
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.db.ServerEpisodeState
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import java.io.File
@@ -35,6 +37,7 @@ class LibraryRepository(
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
+    val badgeStats: Flow<List<PodcastBadgeStats>> = episodeDao.observeBadgeStats()
 
     fun episodesFor(podcastUuid: String): Flow<List<EpisodeEntity>> =
         episodeDao.observeByPodcast(podcastUuid)
@@ -47,16 +50,18 @@ class LibraryRepository(
      * local pushes (DAO guard); flags respect the flag outbox likewise.
      */
     suspend fun refreshEpisodeStates(podcastUuid: String) {
-        val states = try {
-            backend.fetchEpisodeUserStates(podcastUuid)
+        try {
+            pullEpisodeStates(podcastUuid)
         } catch (_: SyncException) {
-            return // cache stands
+            // cache stands
         }
-        val timestamp = now()
-        states.forEach { state ->
-            episodeDao.applyServerProgress(state.uuid, state.positionSec, state.playStatus, timestamp)
-            episodeDao.applyServerFlags(state.uuid, state.archived, state.starred)
+    }
+
+    private suspend fun pullEpisodeStates(podcastUuid: String) {
+        val states = backend.fetchEpisodeUserStates(podcastUuid).map {
+            ServerEpisodeState(it.uuid, it.positionSec, it.playStatus, it.archived, it.starred)
         }
+        episodeDao.applyServerStates(states, now())
     }
 
     fun observeEpisode(uuid: String): Flow<EpisodeEntity?> = episodeDao.observe(uuid)
@@ -111,8 +116,9 @@ class LibraryRepository(
         // subscriptions": a malformed response fails to parse instead.
         podcastDao.deleteNotIn(keepUuids)
 
-        // Per-podcast catalogs. A single podcast failing shouldn't sink
-        // the whole refresh; remember the failure, keep going.
+        // Per-podcast catalogs, then that show's played/archived state so
+        // badges reflect other devices. A single podcast failing shouldn't
+        // sink the whole refresh; remember the failure, keep going.
         var failures = 0
         subscriptions.forEach { podcast ->
             val episodes = try {
@@ -147,6 +153,12 @@ class LibraryRepository(
                     )
                 },
             )
+            try {
+                pullEpisodeStates(podcast.uuid)
+            } catch (error: SyncException) {
+                if (error is SyncException.SignedOut) throw error
+                failures++
+            }
         }
 
         // Server progress overlay (skips episodes with pending local pushes).

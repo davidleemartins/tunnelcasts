@@ -89,6 +89,24 @@ data class PendingEpisodeStateEntity(
     @ColumnInfo(name = "queued_at") val queuedAt: Long,
 )
 
+/** Per-show numbers behind the Home badges, computed in one query. */
+data class PodcastBadgeStats(
+    @ColumnInfo(name = "podcast_uuid") val podcastUuid: String,
+    /** Unplayed or in progress, and not archived. */
+    @ColumnInfo(name = "unfinished") val unfinished: Int,
+    /** The newest episode hasn't been started and isn't archived. */
+    @ColumnInfo(name = "latest_unplayed") val latestUnplayed: Boolean,
+)
+
+/** One episode's account state as the server reports it. */
+data class ServerEpisodeState(
+    val uuid: String,
+    val positionSec: Long,
+    val playStatus: Int,
+    val archived: Boolean,
+    val starred: Boolean,
+)
+
 /** Single-table key/value store for sync watermarks. */
 @Entity(tableName = "sync_meta")
 data class SyncMetaEntity(

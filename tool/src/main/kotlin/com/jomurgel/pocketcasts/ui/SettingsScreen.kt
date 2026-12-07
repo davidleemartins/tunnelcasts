@@ -14,7 +14,9 @@ import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
+import com.jomurgel.pocketcasts.data.BadgeMode
 import com.jomurgel.pocketcasts.data.DownloadManager
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.RefreshState
 import com.jomurgel.pocketcasts.data.UpNextQueue
@@ -34,18 +36,26 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class SettingsViewModel(
     private val authRepository: AuthRepository,
     private val downloadManager: DownloadManager,
     private val libraryRepository: LibraryRepository,
+    private val libraryPrefs: LibraryPrefs,
     private val upNextQueue: UpNextQueue,
 ) : LightViewModel<Unit>() {
 
     val authState = authRepository.authState
     val refreshState = libraryRepository.refreshState
+    val badgeMode = libraryPrefs.badgeMode.stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
+
+    fun cycleBadgeMode() {
+        viewModelScope.launch { libraryPrefs.cycleBadgeMode() }
+    }
 
     /** Full account refresh, matching the official app's "Refresh Now". */
     fun refreshNow() {
@@ -97,6 +107,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
         AppGraph.authRepository(lightContext),
         AppGraph.downloadManager(lightContext),
         AppGraph.libraryRepository(lightContext),
+        AppGraph.libraryPrefs(lightContext),
         AppGraph.upNextQueue(lightContext),
     )
 
@@ -107,6 +118,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
         val storageBytes by viewModel.storageBytes.collectAsState()
         val refreshState by viewModel.refreshState.collectAsState()
         val signOut by viewModel.signOut.collectAsState()
+        val badgeMode by viewModel.badgeMode.collectAsState()
 
         // Leaving any sooner would take the view model, and the sign-out it is running, with it.
         LaunchedEffect(signOut) { if (signOut == SignOutState.DONE) goBack(null) }
@@ -140,6 +152,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                     modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
                 )
 
+                SettingsAction("BADGE: ${badgeMode.label}") { viewModel.cycleBadgeMode() }
                 if (signedInAs != null) {
                     SettingsAction(
                         if (refreshState is RefreshState.Refreshing) "REFRESHING…" else "REFRESH NOW",

@@ -7,6 +7,7 @@ import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeState
+import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeUserState
 import com.jomurgel.pocketcasts.data.sync.RemotePodcast
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
@@ -27,6 +28,8 @@ private class FakeBackend(
     var inProgress: List<RemoteEpisodeState> = emptyList(),
     var subscriptionsError: SyncException? = null,
     var episodesErrors: Set<String> = emptySet(),
+    var userStates: Map<String, List<RemoteEpisodeUserState>> = emptyMap(),
+    var userStateErrors: Map<String, SyncException> = emptyMap(),
 ) : SyncBackend {
 
     override suspend fun fetchSubscriptions(): List<RemotePodcast> {
@@ -44,7 +47,13 @@ private class FakeBackend(
     override suspend fun syncUpNext(serverModified: Long, changes: List<RemoteQueueChange>): RemoteQueueResult =
         RemoteQueueResult(serverModified, null)
 
-    override suspend fun fetchEpisodeUserStates(podcastUuid: String): List<com.jomurgel.pocketcasts.data.sync.RemoteEpisodeUserState> = emptyList()
+    val userStateRequests = mutableListOf<String>()
+
+    override suspend fun fetchEpisodeUserStates(podcastUuid: String): List<RemoteEpisodeUserState> {
+        userStateRequests += podcastUuid
+        userStateErrors[podcastUuid]?.let { throw it }
+        return userStates[podcastUuid].orEmpty()
+    }
 
     override suspend fun pushEpisodeFlags(changes: List<com.jomurgel.pocketcasts.data.sync.RemoteEpisodeFlagChange>) = Unit
 }
@@ -173,6 +182,85 @@ class LibraryRepositoryTest {
         val state = repository.refreshState.value
         assertIs<RefreshState.Failed>(state)
         assertTrue("1 show" in state.message)
+    }
+
+    @Test
+    fun `refresh pulls every show's played and archived state`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", ""), RemotePodcast("p2", "Show Two", "")),
+            episodes = mapOf(
+                "p1" to listOf(remoteEpisode("e1", "p1"), remoteEpisode("e2", "p1")),
+                "p2" to listOf(remoteEpisode("e3", "p2")),
+            ),
+            userStates = mapOf(
+                "p1" to listOf(
+                    RemoteEpisodeUserState("e1", 1800, PlayStatus.COMPLETE, archived = false, starred = true),
+                    RemoteEpisodeUserState("e2", 0, PlayStatus.UNPLAYED, archived = true, starred = false),
+                ),
+                "p2" to listOf(RemoteEpisodeUserState("e3", 300, PlayStatus.IN_PROGRESS, archived = false, starred = false)),
+            ),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+
+        assertEquals(listOf("p1", "p2"), backend.userStateRequests)
+        assertEquals(PlayStatus.COMPLETE, episodeDao.get("e1")?.playStatus)
+        assertTrue(episodeDao.get("e1")!!.starred)
+        assertTrue(episodeDao.get("e2")!!.isArchived)
+        assertEquals(300, episodeDao.get("e3")?.positionSec)
+        assertEquals(RefreshState.Idle, repository.refreshState.value)
+    }
+
+    @Test
+    fun `refresh state pull leaves unsent local changes alone`() = runTest {
+        episodeDao.pendingUuids += "e1"
+        episodeDao.pendingFlagUuids += "e2"
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"), remoteEpisode("e2", "p1"))),
+            userStates = mapOf(
+                "p1" to listOf(
+                    RemoteEpisodeUserState("e1", 1800, PlayStatus.COMPLETE, archived = false, starred = false),
+                    RemoteEpisodeUserState("e2", 0, PlayStatus.UNPLAYED, archived = true, starred = false),
+                ),
+            ),
+        )
+        repo(backend).refresh()
+
+        assertEquals(PlayStatus.UNPLAYED, episodeDao.get("e1")?.playStatus)
+        assertFalse(episodeDao.get("e2")!!.isArchived)
+    }
+
+    @Test
+    fun `a failed state pull counts as a failed show and the refresh carries on`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", ""), RemotePodcast("p2", "Show Two", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1")), "p2" to listOf(remoteEpisode("e2", "p2"))),
+            userStates = mapOf("p2" to listOf(RemoteEpisodeUserState("e2", 0, PlayStatus.COMPLETE, archived = false, starred = false))),
+            userStateErrors = mapOf("p1" to SyncException.Server(500)),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+
+        assertEquals(PlayStatus.COMPLETE, episodeDao.get("e2")?.playStatus)
+        val state = repository.refreshState.value
+        assertIs<RefreshState.Failed>(state)
+        assertTrue("1 show" in state.message)
+    }
+
+    @Test
+    fun `signing out during the state pull stops the refresh`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", ""), RemotePodcast("p2", "Show Two", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1")), "p2" to listOf(remoteEpisode("e2", "p2"))),
+            userStateErrors = mapOf("p1" to SyncException.SignedOut),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+
+        assertEquals(listOf("p1"), backend.userStateRequests)
+        assertEquals(null, podcastDao.get("p2"))
+        assertIs<RefreshState.Failed>(repository.refreshState.value)
     }
 
     @Test

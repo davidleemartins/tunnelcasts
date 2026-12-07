@@ -1,28 +1,38 @@
 package com.jomurgel.pocketcasts.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
+import com.jomurgel.pocketcasts.data.BadgeMode
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.PodcastBadge
 import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.RefreshState
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.podcastBadge
 import com.jomurgel.pocketcasts.data.sortPodcasts
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.thelightphone.sdk.InitialScreen
@@ -39,9 +49,13 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -68,6 +82,20 @@ class HomeViewModel(
     val podcasts: StateFlow<List<PodcastEntity>> =
         combine(libraryRepository.podcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    /** Badge per podcast uuid; the stats query only runs while a badge is on. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val badges: StateFlow<Map<String, PodcastBadge>> = libraryPrefs.badgeMode
+        .flatMapLatest { mode ->
+            if (mode == BadgeMode.OFF) {
+                flowOf(emptyMap())
+            } else {
+                libraryRepository.badgeStats.map { stats ->
+                    stats.mapNotNull { stat -> podcastBadge(mode, stat)?.let { stat.podcastUuid to it } }.toMap()
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
 
     fun cyclePodcastSort() {
         viewModelScope.launch { libraryPrefs.cyclePodcastSort() }
@@ -146,6 +174,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         val refreshState by viewModel.refreshState.collectAsState()
         val podcasts by viewModel.podcasts.collectAsState()
         val podcastOrder by viewModel.podcastOrder.collectAsState()
+        val badges by viewModel.badges.collectAsState()
         val showPlaying by viewModel.showPlaying.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -179,6 +208,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                     is AuthState.SignedIn -> SignedInContent(
                         podcasts = podcasts,
                         podcastOrder = podcastOrder,
+                        badges = badges,
                         refreshState = refreshState,
                     )
                 }
@@ -208,6 +238,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     private fun SignedInContent(
         podcasts: List<PodcastEntity>,
         podcastOrder: PodcastOrder,
+        badges: Map<String, PodcastBadge>,
         refreshState: RefreshState,
     ) {
         if (refreshState is RefreshState.Failed) {
@@ -249,7 +280,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                 }
             }
             items(podcasts, key = { it.uuid }) { podcast ->
-                PodcastRow(podcast) {
+                PodcastRow(podcast, badges[podcast.uuid]) {
                     navigateTo(
                         screenFactory = { EpisodeListScreen(it, podcast.uuid, podcast.title) },
                     )
@@ -289,19 +320,55 @@ private fun HeaderControl(label: String, onClick: () -> Unit) {
     )
 }
 
+/** Inverted pill: theme content color behind the number, so it flips with light and dark. */
 @Composable
-private fun PodcastRow(podcast: PodcastEntity, onClick: () -> Unit) {
+private fun CountBubble(label: String) {
+    val colors = LightThemeTokens.colors
+    LightText(
+        text = label,
+        variant = LightTextVariant.Detail,
+        color = colors.background,
+        modifier = Modifier
+            .padding(start = 0.5f.gridUnitsAsDp())
+            .background(colors.content, RoundedCornerShape(percent = 50))
+            .padding(horizontal = 0.4f.gridUnitsAsDp()),
+    )
+}
+
+@Composable
+private fun BadgeDot() {
+    Box(
+        modifier = Modifier
+            .padding(start = 0.5f.gridUnitsAsDp())
+            .size(0.4f.gridUnitsAsDp())
+            .background(LightThemeTokens.colors.content, CircleShape)
+            .semantics { contentDescription = "Latest episode unplayed" },
+    )
+}
+
+@Composable
+private fun PodcastRow(podcast: PodcastEntity, badge: PodcastBadge?, onClick: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .lightClickable(onClick = onClick)
             .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
     ) {
-        LightText(
-            text = podcast.title,
-            variant = LightTextVariant.Copy,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // The title gives up width to the badge, never the other way round.
+            LightText(
+                text = podcast.title,
+                variant = LightTextVariant.Copy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            when (badge) {
+                is PodcastBadge.Count -> CountBubble(badge.label)
+                PodcastBadge.Dot -> BadgeDot()
+                null -> Unit
+            }
+        }
         LightText(
             text = if (podcast.author.isBlank()) {
                 "${podcast.episodeCount} episodes"

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 
 private val KEY_PODCAST_SORT = stringPreferencesKey("podcast_sort")
 private val KEY_PODCAST_SORT_DESC = booleanPreferencesKey("podcast_sort_desc")
+private val KEY_PODCAST_BADGE = stringPreferencesKey("podcast_badge")
 
 /**
  * How the library is shown on this phone. Lives in the tool's shared store
@@ -23,7 +24,18 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
         .map { it.podcastOrder() }
         .distinctUntilChanged()
 
+    val badgeMode: Flow<BadgeMode> = dataStore.data
+        .map { it.badgeMode() }
+        .distinctUntilChanged()
+
     suspend fun cyclePodcastSort() = updatePodcastOrder { it.nextSort() }
+
+    suspend fun cycleBadgeMode() {
+        dataStore.edit { prefs ->
+            val modes = BadgeMode.entries
+            prefs[KEY_PODCAST_BADGE] = modes[(modes.indexOf(prefs.badgeMode()) + 1) % modes.size].name
+        }
+    }
 
     suspend fun togglePodcastDirection() = updatePodcastOrder { it.toggled() }
 
@@ -37,6 +49,9 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
 }
 
 // An unknown value (say, from a newer build) reads as the default.
+private fun Preferences.badgeMode(): BadgeMode =
+    BadgeMode.entries.firstOrNull { it.name == this[KEY_PODCAST_BADGE] } ?: BadgeMode.OFF
+
 private fun Preferences.podcastOrder(): PodcastOrder {
     val sort = PodcastSort.entries.firstOrNull { it.name == this[KEY_PODCAST_SORT] } ?: return PodcastOrder()
     return PodcastOrder(sort, this[KEY_PODCAST_SORT_DESC] ?: sort.defaultDescending)

@@ -4,6 +4,8 @@ import com.jomurgel.pocketcasts.data.db.EpisodeDao
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PendingEpisodeStateDao
 import com.jomurgel.pocketcasts.data.db.PendingEpisodeStateEntity
+import com.jomurgel.pocketcasts.data.db.PlayStatus
+import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.data.db.PodcastDao
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import kotlinx.coroutines.flow.Flow
@@ -67,6 +69,18 @@ class FakeEpisodeDao : EpisodeDao {
     override fun observeByPodcast(podcastUuid: String): Flow<List<EpisodeEntity>> =
         store.map { map ->
             map.values.filter { it.podcastUuid == podcastUuid }.sortedByDescending { it.publishedAt }
+        }
+
+    override fun observeBadgeStats(): Flow<List<PodcastBadgeStats>> =
+        store.map { map ->
+            map.values.groupBy { it.podcastUuid }.map { (podcastUuid, episodes) ->
+                val latest = episodes.maxBy { it.publishedAt }
+                PodcastBadgeStats(
+                    podcastUuid = podcastUuid,
+                    unfinished = episodes.count { it.playStatus != PlayStatus.COMPLETE && !it.isArchived },
+                    latestUnplayed = latest.playStatus == PlayStatus.UNPLAYED && !latest.isArchived,
+                )
+            }
         }
 
     override fun observeInProgress(limit: Int): Flow<List<EpisodeEntity>> =

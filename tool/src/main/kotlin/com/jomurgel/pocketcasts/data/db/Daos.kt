@@ -133,6 +133,29 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE download_state = ${DownloadState.DONE}")
     suspend fun downloadedEpisodes(): List<EpisodeEntity>
 
+    /**
+     * A show's whole server state in one transaction. Big shows report
+     * hundreds of episodes, and a transaction per row makes refresh crawl.
+     */
+    @Transaction
+    suspend fun applyServerStates(states: List<ServerEpisodeState>, updatedAt: Long) {
+        states.forEach {
+            applyServerProgress(it.uuid, it.positionSec, it.playStatus, updatedAt)
+            applyServerFlags(it.uuid, it.archived, it.starred)
+        }
+    }
+
+    /** Home badges for every subscribed show; the (podcast_uuid, published_at) index covers both subqueries. */
+    @Query(
+        "SELECT p.uuid AS podcast_uuid, " +
+            "(SELECT COUNT(*) FROM episodes e WHERE e.podcast_uuid = p.uuid " +
+            "AND e.play_status != ${PlayStatus.COMPLETE} AND e.is_archived = 0) AS unfinished, " +
+            "COALESCE((SELECT e.play_status = ${PlayStatus.UNPLAYED} AND e.is_archived = 0 FROM episodes e " +
+            "WHERE e.podcast_uuid = p.uuid ORDER BY e.published_at DESC LIMIT 1), 0) AS latest_unplayed " +
+            "FROM podcasts p",
+    )
+    fun observeBadgeStats(): Flow<List<PodcastBadgeStats>>
+
     /** Server flags overlay; skipped while a local flag push is pending. */
     @Query(
         "UPDATE episodes SET is_archived = :archived, starred = :starred WHERE uuid = :uuid " +
