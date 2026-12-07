@@ -5,7 +5,7 @@ I've used Pocket Casts for years, and the one thing keeping a smartphone in my p
 So this is a tool for the Light Phone III that signs into your Pocket Casts account and picks up where your other devices left off.
 
 <p>
-  <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts" width="320">
+  <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts, sorted by name, with unfinished-episode counts" width="320">
   <img src="screenshots/player.png" alt="The Now Playing screen streaming an episode" width="320">
 </p>
 
@@ -21,6 +21,10 @@ So this is a tool for the Light Phone III that signs into your Pocket Casts acco
 - Syncs Up Next both ways: play next, play last, remove, move to top
 - Archive and star, synced with your account
 - Play/pause, 15-second skips, playback speed
+- Sorts your podcasts by name, latest release or date added, either direction
+- Badges the way the app does them: a count of unfinished episodes, or a dot when the newest one hasn't been started
+- Remembers each show's episode order (the same six Pocket Casts offers) and whether its archived episodes are showing
+- Optionally stays on the episode when you hit play instead of jumping to the player
 
 ## What it doesn't do (yet)
 
@@ -47,7 +51,7 @@ The only permissions it asks for are network access and network state (so it can
 
 ## How the repo is laid out
 
-This is a copy of [lightphone/light-sdk](https://github.com/lightphone/light-sdk) with the tool living in [`tool/`](../tool). Everything outside `tool/` is Light's, untouched. That's how Light's build server wants it: it takes `tool/build.gradle.kts`, `tool/lighttool.toml` and `tool/src/main/`, and compiles them against its own copy of the SDK.
+This is a copy of [lightphone/light-sdk](https://github.com/lightphone/light-sdk) with the tool living in [`tool/`](../tool). Everything outside `tool/` and `.github/` is Light's, untouched. That's how Light's build server wants it: it takes `tool/build.gradle.kts`, `tool/lighttool.toml` and `tool/src/main/`, and compiles them against its own copy of the SDK.
 
 The parts worth reading, under `tool/src/main/kotlin/com/jomurgel/pocketcasts/`:
 

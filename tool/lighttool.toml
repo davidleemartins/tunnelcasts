@@ -1,8 +1,8 @@
 [tool]
 id = "com.jomurgel.pocketcasts"
 label = "Pocket Casts"
-versionCode = 1
-versionName = "0.1.0"
+versionCode = 2
+versionName = "0.2.0"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]
 capabilities = ["detached-audio"]
 # orientation lock omitted on purpose: stock AOSP letterboxes fixed-orientation
