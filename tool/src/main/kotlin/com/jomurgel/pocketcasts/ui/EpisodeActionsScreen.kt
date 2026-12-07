@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -13,14 +14,20 @@ import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.toQueueItem
+import com.jomurgel.pocketcasts.playback.PlayNowResult
+import com.jomurgel.pocketcasts.playback.PlaybackController
+import com.jomurgel.pocketcasts.playback.detachedSpeechHandle
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
+import com.thelightphone.sdk.audio.DefaultLightAudio
+import com.thelightphone.sdk.audio.LightAudio
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightIcons
 import com.thelightphone.sdk.ui.LightScrollView
@@ -33,8 +40,11 @@ import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class EpisodeActionsViewModel(
@@ -42,6 +52,9 @@ class EpisodeActionsViewModel(
     private val upNextQueue: UpNextQueue,
     private val downloadManager: DownloadManager,
     private val stateRepository: EpisodeStateRepository,
+    private val controller: PlaybackController,
+    private val libraryPrefs: LibraryPrefs,
+    private val audio: LightAudio,
     private val episodeUuid: String,
 ) : LightViewModel<Unit>() {
 
@@ -77,6 +90,25 @@ class EpisodeActionsViewModel(
         viewModelScope.launch { downloadManager.delete(episodeUuid) }
     }
 
+    private val _openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Fires once PLAY NOW has started an episode and the player should open. */
+    val openPlayer = _openPlayer.asSharedFlow()
+
+    fun playNow() {
+        val episode = _episode.value ?: return
+        viewModelScope.launch {
+            val result = controller.playNow(episode, library.podcastTitle(episode.podcastUuid)) {
+                detachedSpeechHandle(audio)
+            }
+            when {
+                result is PlayNowResult.Failed -> _queued.value = result.message
+                libraryPrefs.autoShowPlayer.first() -> _openPlayer.emit(Unit)
+                else -> _queued.value = "Playing"
+            }
+        }
+    }
+
     fun playNext() = queueAction("Queued next") { upNextQueue.playNext(it) }
 
     fun playLast() = queueAction("Queued last") { upNextQueue.playLast(it) }
@@ -97,6 +129,8 @@ class EpisodeActionsScreen(
     private val episodeUuid: String,
 ) : LightScreen<Unit, EpisodeActionsViewModel>(sealedActivity) {
 
+    private val sealed = sealedActivity
+
     override val viewModelClass: Class<EpisodeActionsViewModel>
         get() = EpisodeActionsViewModel::class.java
 
@@ -105,6 +139,9 @@ class EpisodeActionsScreen(
         AppGraph.upNextQueue(lightContext),
         AppGraph.downloadManager(lightContext),
         AppGraph.episodeStateRepository(lightContext),
+        AppGraph.playbackController(lightContext),
+        AppGraph.libraryPrefs(lightContext),
+        DefaultLightAudio(sealed),
         episodeUuid,
     )
 
@@ -113,6 +150,10 @@ class EpisodeActionsScreen(
         val themeColors by LightThemeController.colors.collectAsState()
         val episode by viewModel.episode.collectAsState()
         val queued by viewModel.queued.collectAsState()
+
+        LaunchedEffect(Unit) {
+            viewModel.openPlayer.collect { navigateTo(screenFactory = { PlayerScreen(it) }) }
+        }
 
         LightTheme(colors = themeColors) {
             Column(
@@ -171,9 +212,7 @@ class EpisodeActionsScreen(
                         )
                     }
 
-                    ActionRow("PLAY NOW") {
-                        navigateTo(screenFactory = { PlayerScreen(it, episodeUuid) })
-                    }
+                    ActionRow("PLAY NOW") { viewModel.playNow() }
                     ActionRow("PLAY NEXT") { viewModel.playNext() }
                     ActionRow("PLAY LAST") { viewModel.playLast() }
 

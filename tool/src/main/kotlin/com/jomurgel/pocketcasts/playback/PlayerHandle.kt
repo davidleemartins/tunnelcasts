@@ -1,8 +1,12 @@
 package com.jomurgel.pocketcasts.playback
 
+import com.thelightphone.sdk.audio.LightAudio
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
+import com.thelightphone.sdk.audio.LightAudioPlayback
 import com.thelightphone.sdk.audio.LightAudioPlayer
+import com.thelightphone.sdk.audio.LightAudioUsage
+import com.thelightphone.sdk.audio.LightPlayerSpec
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -57,3 +61,11 @@ class LightPlayerHandle(private val player: LightAudioPlayer) : PlayerHandle {
 }
 
 private const val SKIP_INTERVAL_MS = 15_000L
+
+/** The tool's one kind of player: speech that keeps playing after the tool closes. */
+fun detachedSpeechHandle(audio: LightAudio): PlayerHandle =
+    LightPlayerHandle(
+        audio.newPlayer(
+            LightPlayerSpec(usage = LightAudioUsage.Speech, playback = LightAudioPlayback.Detached),
+        ),
+    )

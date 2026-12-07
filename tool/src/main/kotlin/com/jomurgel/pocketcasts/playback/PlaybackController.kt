@@ -123,6 +123,27 @@ class PlaybackController(
         return true
     }
 
+    /**
+     * PLAY NOW from anywhere: connect the player if no screen has yet, then
+     * start [episode] unless it is already the live session. Nothing touches
+     * the queue until the player is ready.
+     */
+    suspend fun playNow(
+        episode: EpisodeEntity,
+        podcastTitle: String,
+        newHandle: () -> PlayerHandle,
+    ): PlayNowResult {
+        val attached = try {
+            attach(newHandle)
+        } catch (error: Exception) {
+            return PlayNowResult.Failed(error.message ?: AUDIO_UNAVAILABLE)
+        }
+        if (!attached) return PlayNowResult.Failed(AUDIO_UNAVAILABLE)
+        if (nowPlaying.value?.episodeUuid == episode.uuid) return PlayNowResult.AlreadyPlaying
+        play(episode, podcastTitle)
+        return PlayNowResult.Started
+    }
+
     /** Play [episode] now: it becomes the queue head; upcoming items follow. */
     suspend fun play(episode: EpisodeEntity, podcastTitle: String) {
         playerMutex.withLock {
@@ -409,3 +430,11 @@ class PlaybackController(
     private suspend fun currentDurationMs(playing: NowPlaying): Long =
         episodeLookup(playing.episodeUuid)?.durationSec?.takeIf { it > 0 }?.times(1000) ?: _durationMs.value
 }
+
+sealed interface PlayNowResult {
+    data object Started : PlayNowResult
+    data object AlreadyPlaying : PlayNowResult
+    data class Failed(val message: String) : PlayNowResult
+}
+
+internal const val AUDIO_UNAVAILABLE = "Audio is unavailable."

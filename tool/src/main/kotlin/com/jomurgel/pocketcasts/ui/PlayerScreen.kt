@@ -20,17 +20,15 @@ import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
-import com.jomurgel.pocketcasts.playback.LightPlayerHandle
+import com.jomurgel.pocketcasts.playback.AUDIO_UNAVAILABLE
 import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.jomurgel.pocketcasts.playback.PlaybackController
+import com.jomurgel.pocketcasts.playback.detachedSpeechHandle
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.audio.DefaultLightAudio
 import com.thelightphone.sdk.audio.LightAudio
-import com.thelightphone.sdk.audio.LightAudioPlayback
-import com.thelightphone.sdk.audio.LightAudioUsage
-import com.thelightphone.sdk.audio.LightPlayerSpec
 import com.thelightphone.sdk.ui.LightBarButton
 import com.thelightphone.sdk.ui.LightBottomBar
 import com.thelightphone.sdk.ui.LightIcons
@@ -60,7 +58,6 @@ class PlayerViewModel(
     private val upNextQueue: UpNextQueue,
     private val downloadManager: DownloadManager,
     private val audio: LightAudio,
-    private val startEpisodeUuid: String?,
 ) : LightViewModel<Unit>() {
 
     val nowPlaying = controller.nowPlaying
@@ -83,28 +80,13 @@ class PlayerViewModel(
     val attachError = _attachError.asStateFlow()
 
     init {
+        // Connect to the live session (or a fresh player for the queue head).
+        // Starting an episode is PLAY NOW's job, not this screen's.
         viewModelScope.launch {
-            val attached = try {
-                controller.attach {
-                    LightPlayerHandle(
-                        audio.newPlayer(
-                            LightPlayerSpec(
-                                usage = LightAudioUsage.Speech,
-                                playback = LightAudioPlayback.Detached,
-                            ),
-                        ),
-                    )
-                }
+            try {
+                if (!controller.attach { detachedSpeechHandle(audio) }) _attachError.value = AUDIO_UNAVAILABLE
             } catch (error: Exception) {
-                _attachError.value = error.message ?: "Audio is unavailable."
-                false
-            }
-            if (attached && startEpisodeUuid != null) {
-                val episode = library.episode(startEpisodeUuid) ?: return@launch
-                // Don't restart an episode that is already the live session.
-                if (controller.nowPlaying.value?.episodeUuid != episode.uuid) {
-                    controller.play(episode, library.podcastTitle(episode.podcastUuid))
-                }
+                _attachError.value = error.message ?: AUDIO_UNAVAILABLE
             }
         }
         viewModelScope.launch { upNextQueue.sync() }
@@ -156,7 +138,6 @@ class PlayerViewModel(
 
 class PlayerScreen(
     sealedActivity: SealedLightActivity,
-    private val startEpisodeUuid: String? = null,
 ) : LightScreen<Unit, PlayerViewModel>(sealedActivity) {
 
     private val sealed = sealedActivity
@@ -170,7 +151,6 @@ class PlayerScreen(
         upNextQueue = AppGraph.upNextQueue(lightContext),
         downloadManager = AppGraph.downloadManager(lightContext),
         audio = DefaultLightAudio(sealed),
-        startEpisodeUuid = startEpisodeUuid,
     )
 
     @Composable

@@ -3,23 +3,28 @@ package com.jomurgel.pocketcasts
 import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
-import com.jomurgel.pocketcasts.data.db.PlayStatus
-import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
-import com.jomurgel.pocketcasts.playback.QUEUE_SETTLE_MS
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeState
 import com.jomurgel.pocketcasts.data.sync.RemotePodcast
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
+import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.playback.PROGRESS_SAMPLE_INTERVAL_MS
+import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
+import com.jomurgel.pocketcasts.playback.QUEUE_SETTLE_MS
 import com.jomurgel.pocketcasts.playback.SEEK_READY_TIMEOUT_MS
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,9 +32,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 
 /**
  * Behaves like the SDK player where it matters: loading a queue stops audio and
@@ -45,6 +47,7 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
     override var speed: Float = 1.0f
 
     var queue: List<LightAudioItem> = emptyList()
+    var loads = 0
     var seekedToMs: Long? = null
     var ready = true
     var autoPlayOnPlay = true
@@ -54,6 +57,7 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
 
     override suspend fun awaitReady(): Boolean = ready
     override fun setMediaQueue(items: List<LightAudioItem>, startIndex: Int) {
+        loads++
         queue = items
         isPlaying.value = false
         positionMs.value = 0
@@ -251,6 +255,60 @@ class PlaybackControllerTest {
         assertTrue(handle.isPlaying.value)
         assertTrue(controller.nowPlaying.value?.fromDownload == true)
         controller.shutdownForTest()
+    }
+
+    @Test
+    fun `play now connects the player and starts the episode without the player screen`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+
+        val result = controller.playNow(episode(), "Show One") { handle }
+        runCurrent()
+
+        assertEquals(PlayNowResult.Started, result)
+        assertTrue(handle.isPlaying.value)
+        assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
+        assertEquals("e1", queue.head()?.episodeUuid)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `play now leaves the episode that's already playing alone`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        controller.playNow(episode(), "Show One") { handle }
+        runCurrent()
+        val loadsBefore = handle.loads
+
+        val again = controller.playNow(episode(), "Show One") { error("the live player is reused") }
+        runCurrent()
+
+        assertEquals(PlayNowResult.AlreadyPlaying, again)
+        assertEquals(loadsBefore, handle.loads)
+        assertTrue(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `play now fails without touching the queue when the player never readies`() = runTest {
+        val handle = FakePlayerHandle(this).apply { ready = false }
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+
+        val result = controller.playNow(episode(), "Show One") { handle }
+
+        assertIs<PlayNowResult.Failed>(result)
+        assertEquals(null, controller.nowPlaying.value)
+        assertEquals(null, queue.head())
+    }
+
+    @Test
+    fun `play now reports a player that can't be created`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+
+        val result = controller.playNow(episode(), "Show One") { throw IllegalStateException("Audio is busy.") }
+
+        assertEquals(PlayNowResult.Failed("Audio is busy."), result)
+        assertEquals(null, queue.head())
     }
 
     @Test

@@ -100,6 +100,15 @@ class LibraryPrefsTest {
     }
 
     @Test
+    fun `auto-show player defaults on and toggles`() = withPrefs { prefs, store ->
+        assertEquals(true, prefs.autoShowPlayer.first())
+        prefs.toggleAutoShowPlayer()
+        assertEquals(false, LibraryPrefs(store).autoShowPlayer.first())
+        prefs.toggleAutoShowPlayer()
+        assertEquals(true, prefs.autoShowPlayer.first())
+    }
+
+    @Test
     fun `an unknown stored sort falls back to the default`() = withPrefs { prefs, store ->
         // e.g. a value written by a newer build after a downgrade
         store.edit { it[stringPreferencesKey("podcast_sort")] = "SHUFFLE" }

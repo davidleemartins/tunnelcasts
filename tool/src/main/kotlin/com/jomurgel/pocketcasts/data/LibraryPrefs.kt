@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 private val KEY_PODCAST_SORT = stringPreferencesKey("podcast_sort")
 private val KEY_PODCAST_SORT_DESC = booleanPreferencesKey("podcast_sort_desc")
 private val KEY_PODCAST_BADGE = stringPreferencesKey("podcast_badge")
+private val KEY_AUTO_SHOW_PLAYER = booleanPreferencesKey("auto_show_player")
 
 // Per-show keys. Only non-default values are stored, so untouched shows cost nothing.
 private const val EPISODE_SORT_PREFIX = "episode_sort:"
@@ -62,6 +63,18 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
                     uuid != key.name && uuid !in keep
                 }
                 .forEach { prefs.remove(it) }
+        }
+    }
+
+    /** Whether PLAY NOW opens the player, like Pocket Casts' "open player automatically". */
+    val autoShowPlayer: Flow<Boolean> = dataStore.data
+        .map { it[KEY_AUTO_SHOW_PLAYER] ?: true }
+        .distinctUntilChanged()
+
+    suspend fun toggleAutoShowPlayer() {
+        dataStore.edit { prefs ->
+            // On is the default, so only "off" needs storing.
+            if (prefs[KEY_AUTO_SHOW_PLAYER] == false) prefs.remove(KEY_AUTO_SHOW_PLAYER) else prefs[KEY_AUTO_SHOW_PLAYER] = false
         }
     }
 

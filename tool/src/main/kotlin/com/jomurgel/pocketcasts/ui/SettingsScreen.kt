@@ -52,6 +52,11 @@ class SettingsViewModel(
     val authState = authRepository.authState
     val refreshState = libraryRepository.refreshState
     val badgeMode = libraryPrefs.badgeMode.stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
+    val autoShowPlayer = libraryPrefs.autoShowPlayer.stateIn(viewModelScope, SharingStarted.Lazily, true)
+
+    fun toggleAutoShowPlayer() {
+        viewModelScope.launch { libraryPrefs.toggleAutoShowPlayer() }
+    }
 
     fun cycleBadgeMode() {
         viewModelScope.launch { libraryPrefs.cycleBadgeMode() }
@@ -119,6 +124,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
         val refreshState by viewModel.refreshState.collectAsState()
         val signOut by viewModel.signOut.collectAsState()
         val badgeMode by viewModel.badgeMode.collectAsState()
+        val autoShowPlayer by viewModel.autoShowPlayer.collectAsState()
 
         // Leaving any sooner would take the view model, and the sign-out it is running, with it.
         LaunchedEffect(signOut) { if (signOut == SignOutState.DONE) goBack(null) }
@@ -153,6 +159,9 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                 )
 
                 SettingsAction("BADGE: ${badgeMode.label}") { viewModel.cycleBadgeMode() }
+                SettingsAction("AUTO-SHOW PLAYER: ${if (autoShowPlayer) "ON" else "OFF"}") {
+                    viewModel.toggleAutoShowPlayer()
+                }
                 if (signedInAs != null) {
                     SettingsAction(
                         if (refreshState is RefreshState.Refreshing) "REFRESHING…" else "REFRESH NOW",
