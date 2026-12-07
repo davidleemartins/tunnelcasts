@@ -23,6 +23,7 @@ internal data class PodcastDto(
     @SerialName("uuid") val uuid: String,
     @SerialName("title") val title: String = "",
     @SerialName("author") val author: String = "",
+    @SerialName("dateAdded") val dateAdded: String? = null,
 )
 
 @Serializable

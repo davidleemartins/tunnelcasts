@@ -74,6 +74,7 @@ data class RemotePodcast(
     val uuid: String,
     val title: String,
     val author: String,
+    val dateAddedMs: Long? = null,
 )
 
 data class RemoteEpisode(

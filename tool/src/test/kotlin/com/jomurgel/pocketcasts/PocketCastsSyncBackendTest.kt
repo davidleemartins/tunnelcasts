@@ -18,11 +18,20 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 private val PODCAST_LIST_JSON = """
 {"podcasts":[
   {"uuid":"p1","title":"Show One","author":"Author A","unknownField":1},
   {"uuid":"p2","title":"Show Two","author":""}
+]}
+"""
+
+private val PODCAST_LIST_DATES_JSON = """
+{"podcasts":[
+  {"uuid":"p1","title":"Dated","dateAdded":"2019-05-21T08:28:21Z"},
+  {"uuid":"p2","title":"Undated"},
+  {"uuid":"p3","title":"Garbled","dateAdded":"last tuesday"}
 ]}
 """
 
@@ -75,6 +84,15 @@ class PocketCastsSyncBackendTest {
         val subscriptions = backendWith(engine).fetchSubscriptions()
         assertEquals(2, subscriptions.size)
         assertEquals("Show One", subscriptions[0].title)
+    }
+
+    @Test
+    fun `fetchSubscriptions reads dateAdded and tolerates missing or malformed values`() = runTest {
+        val engine = MockEngine { respond(PODCAST_LIST_DATES_JSON, HttpStatusCode.OK, jsonHeaders()) }
+        val subscriptions = backendWith(engine).fetchSubscriptions().associateBy { it.uuid }
+        assertEquals(isoToEpochMs("2019-05-21T08:28:21Z"), subscriptions.getValue("p1").dateAddedMs)
+        assertNull(subscriptions.getValue("p2").dateAddedMs)
+        assertNull(subscriptions.getValue("p3").dateAddedMs)
     }
 
     @Test

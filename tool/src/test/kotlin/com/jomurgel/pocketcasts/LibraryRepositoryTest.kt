@@ -75,6 +75,21 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `refresh stores the subscription date`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(
+                RemotePodcast("p1", "Dated", "", dateAddedMs = 1_558_427_301_000),
+                RemotePodcast("p2", "Undated", ""),
+            ),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1")), "p2" to listOf(remoteEpisode("e2", "p2"))),
+        )
+        repo(backend).refresh()
+
+        assertEquals(1_558_427_301_000, podcastDao.get("p1")?.dateAdded)
+        assertEquals(null, podcastDao.get("p2")?.dateAdded)
+    }
+
+    @Test
     fun `unsubscribed podcast is removed and its downloads deleted`() = runTest {
         val file = File.createTempFile("episode", ".mp3")
         podcastDao.upsertAll(listOf(PodcastEntity("gone", "Old Show", updatedAt = 0)))

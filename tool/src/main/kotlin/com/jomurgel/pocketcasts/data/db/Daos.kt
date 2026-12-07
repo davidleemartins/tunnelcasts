@@ -25,7 +25,9 @@ interface PodcastDao {
 
     @Query(
         "UPDATE podcasts SET title = :title, author = :author, episode_count = :episodeCount, " +
-            "latest_episode_at = :latestEpisodeAt, updated_at = :updatedAt WHERE uuid = :uuid",
+            "latest_episode_at = :latestEpisodeAt, updated_at = :updatedAt, " +
+            // A response missing the date shouldn't erase one we already have.
+            "date_added = COALESCE(:dateAdded, date_added) WHERE uuid = :uuid",
     )
     suspend fun updateCatalog(
         uuid: String,
@@ -34,6 +36,7 @@ interface PodcastDao {
         episodeCount: Int,
         latestEpisodeAt: Long?,
         updatedAt: Long,
+        dateAdded: Long?,
     )
 
     /**
@@ -45,7 +48,7 @@ interface PodcastDao {
     suspend fun upsertAll(podcasts: List<PodcastEntity>) {
         insertIgnore(podcasts)
         podcasts.forEach {
-            updateCatalog(it.uuid, it.title, it.author, it.episodeCount, it.latestEpisodeAt, it.updatedAt)
+            updateCatalog(it.uuid, it.title, it.author, it.episodeCount, it.latestEpisodeAt, it.updatedAt, it.dateAdded)
         }
     }
 

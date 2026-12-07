@@ -87,6 +87,12 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 }
 
+ksp {
+    // Every schema version is kept so migrations can be tested against the real
+    // tables an older build created.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 /**
  * Uploads the debug APK to a device/emulator running the Light SDK server, via the "developer" tool
  * manager branch (see DeveloperModeDataTree.kt in sdk/server), and waits for the device to report

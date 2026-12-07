@@ -11,8 +11,8 @@ import androidx.room.RoomDatabase
         PendingEpisodeStateEntity::class,
         SyncMetaEntity::class,
     ],
-    version = 2,
-    exportSchema = false,
+    version = 3,
+    exportSchema = true,
 )
 abstract class PocketCastsDatabase : RoomDatabase() {
     abstract fun podcastDao(): PodcastDao

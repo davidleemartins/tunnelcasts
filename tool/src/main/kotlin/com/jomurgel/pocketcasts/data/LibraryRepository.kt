@@ -131,6 +131,7 @@ class LibraryRepository(
                         episodeCount = episodes.size,
                         latestEpisodeAt = episodes.maxOfOrNull { it.publishedAtMs },
                         updatedAt = timestamp,
+                        dateAdded = podcast.dateAddedMs,
                     ),
                 ),
             )

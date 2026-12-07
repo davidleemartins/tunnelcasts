@@ -31,6 +31,7 @@ class FakePodcastDao : PodcastDao {
         episodeCount: Int,
         latestEpisodeAt: Long?,
         updatedAt: Long,
+        dateAdded: Long?,
     ) {
         val existing = store.value[uuid] ?: return
         store.value = store.value + (
@@ -40,6 +41,7 @@ class FakePodcastDao : PodcastDao {
                 episodeCount = episodeCount,
                 latestEpisodeAt = latestEpisodeAt,
                 updatedAt = updatedAt,
+                dateAdded = dateAdded ?: existing.dateAdded,
             )
             )
     }

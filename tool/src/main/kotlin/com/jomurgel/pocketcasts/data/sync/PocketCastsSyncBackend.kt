@@ -19,7 +19,12 @@ class PocketCastsSyncBackend(
 
     override suspend fun fetchSubscriptions(): List<RemotePodcast> =
         api.podcastList().podcasts.map {
-            RemotePodcast(uuid = it.uuid, title = it.title, author = it.author)
+            RemotePodcast(
+                uuid = it.uuid,
+                title = it.title,
+                author = it.author,
+                dateAddedMs = isoToEpochMsOrNull(it.dateAdded),
+            )
         }
 
     override suspend fun fetchEpisodes(podcastUuid: String): List<RemoteEpisode> {
@@ -118,15 +123,17 @@ class PocketCastsSyncBackend(
 
 private const val DEVICE_ID = "lightphone-pocketcasts"
 
-internal fun isoToEpochMs(value: String?): Long {
-    if (value.isNullOrBlank()) return 0
+internal fun isoToEpochMs(value: String?): Long = isoToEpochMsOrNull(value) ?: 0
+
+internal fun isoToEpochMsOrNull(value: String?): Long? {
+    if (value.isNullOrBlank()) return null
     return try {
         Instant.parse(value).toEpochMilli()
     } catch (_: Exception) {
         try {
             OffsetDateTime.parse(value).toInstant().toEpochMilli()
         } catch (_: Exception) {
-            0
+            null
         }
     }
 }

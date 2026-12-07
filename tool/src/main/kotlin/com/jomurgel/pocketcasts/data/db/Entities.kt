@@ -28,6 +28,8 @@ data class PodcastEntity(
     @ColumnInfo(name = "episode_count") val episodeCount: Int = 0,
     @ColumnInfo(name = "latest_episode_at") val latestEpisodeAt: Long? = null,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    // When the account subscribed; null until a refresh after the 0.2.0 upgrade fills it in.
+    @ColumnInfo(name = "date_added") val dateAdded: Long? = null,
 )
 
 @Entity(

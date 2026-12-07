@@ -7,6 +7,7 @@ import com.jomurgel.pocketcasts.data.api.AuthSession
 import com.jomurgel.pocketcasts.data.api.PocketCastsAuthApi
 import com.jomurgel.pocketcasts.data.api.PocketCastsSyncApi
 import com.jomurgel.pocketcasts.data.api.pocketCastsHttpClient
+import com.jomurgel.pocketcasts.data.db.ALL_MIGRATIONS
 import com.jomurgel.pocketcasts.data.db.PocketCastsDatabase
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
@@ -144,29 +145,12 @@ object AppGraph {
 
     private fun db(context: SealedLightContext): PocketCastsDatabase {
         return database ?: run {
-            ensureSchemaVersion(context)
-            context.buildDatabase(PocketCastsDatabase::class.java, "pocketcasts.db")
-                .also { database = it }
+            // Schema changes migrate in place so an update never costs anyone
+            // their downloads, positions or unsent changes.
+            context.buildDatabase(PocketCastsDatabase::class.java, "pocketcasts.db") {
+                addMigrations(*ALL_MIGRATIONS)
+            }.also { database = it }
         }
-    }
-
-    /**
-     * Self-managed destructive migration: the SDK's buildDatabase exposes no
-     * Room migration hooks, so on a schema bump we delete the database and let
-     * the caches rebuild from the server. Local-only download files are swept
-     * as orphans afterward.
-     */
-    private const val SCHEMA_VERSION = "2"
-
-    private fun ensureSchemaVersion(context: SealedLightContext) {
-        val marker = File(context.filesDir, "db_schema_version")
-        val current = runCatching { marker.readText().trim() }.getOrNull()
-        if (current == SCHEMA_VERSION) return
-        val dbDir = File(context.filesDir.parentFile, "databases")
-        listOf("pocketcasts.db", "pocketcasts.db-wal", "pocketcasts.db-shm").forEach {
-            File(dbDir, it).delete()
-        }
-        marker.writeText(SCHEMA_VERSION)
     }
 
     private fun buildAuth(context: SealedLightContext): AuthRepository {
