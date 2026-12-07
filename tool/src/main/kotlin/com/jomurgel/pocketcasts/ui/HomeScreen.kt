@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,15 +11,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.RefreshState
-import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import com.jomurgel.pocketcasts.data.UpNextQueue
+import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.sortPodcasts
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.LightScreen
@@ -43,6 +48,7 @@ import kotlinx.coroutines.launch
 class HomeViewModel(
     private val authRepository: AuthRepository,
     private val libraryRepository: LibraryRepository,
+    private val libraryPrefs: LibraryPrefs,
     playbackController: PlaybackController,
     private val upNextQueue: UpNextQueue,
 ) : LightViewModel<Unit>() {
@@ -56,8 +62,20 @@ class HomeViewModel(
             nowPlaying != null || queue.isNotEmpty()
         }.stateIn(viewModelScope, SharingStarted.Lazily, false)
 
-    val podcasts: StateFlow<List<PodcastEntity>> = libraryRepository.podcasts
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+    val podcastOrder: StateFlow<PodcastOrder> = libraryPrefs.podcastOrder
+        .stateIn(viewModelScope, SharingStarted.Lazily, PodcastOrder())
+
+    val podcasts: StateFlow<List<PodcastEntity>> =
+        combine(libraryRepository.podcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    fun cyclePodcastSort() {
+        viewModelScope.launch { libraryPrefs.cyclePodcastSort() }
+    }
+
+    fun togglePodcastDirection() {
+        viewModelScope.launch { libraryPrefs.togglePodcastDirection() }
+    }
 
     private var refreshedThisSession = false
     private var lastQueueSyncMs = 0L
@@ -115,6 +133,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         return HomeViewModel(
             AppGraph.authRepository(lightContext),
             AppGraph.libraryRepository(lightContext),
+            AppGraph.libraryPrefs(lightContext),
             AppGraph.playbackController(lightContext),
             AppGraph.upNextQueue(lightContext),
         )
@@ -126,6 +145,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         val authState by viewModel.authState.collectAsState()
         val refreshState by viewModel.refreshState.collectAsState()
         val podcasts by viewModel.podcasts.collectAsState()
+        val podcastOrder by viewModel.podcastOrder.collectAsState()
         val showPlaying by viewModel.showPlaying.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -158,6 +178,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
 
                     is AuthState.SignedIn -> SignedInContent(
                         podcasts = podcasts,
+                        podcastOrder = podcastOrder,
                         refreshState = refreshState,
                     )
                 }
@@ -186,6 +207,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     @Composable
     private fun SignedInContent(
         podcasts: List<PodcastEntity>,
+        podcastOrder: PodcastOrder,
         refreshState: RefreshState,
     ) {
         if (refreshState is RefreshState.Failed) {
@@ -209,7 +231,13 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         LazyColumn {
             // Home is podcasts only; a Now Playing surface (current episode +
             // queue) arrives with the player and navigates from the top bar.
-            item { SectionHeader("PODCASTS") }
+            item {
+                PodcastsHeader(
+                    order = podcastOrder,
+                    onCycleSort = viewModel::cyclePodcastSort,
+                    onToggleDirection = viewModel::togglePodcastDirection,
+                )
+            }
             if (podcasts.isEmpty()) {
                 item {
                     LightText(
@@ -232,16 +260,32 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     }
 }
 
+/** "PODCASTS · NAME A-Z": the field and the direction are separate tap targets. */
 @Composable
-private fun SectionHeader(title: String) {
+private fun PodcastsHeader(
+    order: PodcastOrder,
+    onCycleSort: () -> Unit,
+    onToggleDirection: () -> Unit,
+) {
+    val (field, direction) = order.labels()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()).padding(horizontal = 1f.gridUnitsAsDp()),
+    ) {
+        LightText(text = "PODCASTS ·", variant = LightTextVariant.Detail, lighten = true)
+        HeaderControl(field, onCycleSort)
+        HeaderControl(direction, onToggleDirection)
+    }
+}
+
+@Composable
+private fun HeaderControl(label: String, onClick: () -> Unit) {
     LightText(
-        text = title,
+        text = label,
         variant = LightTextVariant.Detail,
-        lighten = true,
-        modifier = Modifier.padding(
-            top = 1f.gridUnitsAsDp(),
-            bottom = 0.25f.gridUnitsAsDp(),
-        ).padding(horizontal = 1f.gridUnitsAsDp()),
+        modifier = Modifier
+            .lightClickable(onClick = onClick)
+            .padding(horizontal = 0.5f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
     )
 }
 

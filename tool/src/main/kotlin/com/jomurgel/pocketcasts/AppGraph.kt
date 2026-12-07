@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.DataStoreTokenStore
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.api.AuthSession
 import com.jomurgel.pocketcasts.data.api.PocketCastsAuthApi
@@ -79,6 +80,8 @@ object AppGraph {
             library ?: buildLibrary(context).also { library = it }
         }
     }
+
+    fun libraryPrefs(context: SealedLightContext) = LibraryPrefs(context.dataStore)
 
     fun progressRepository(context: SealedLightContext): ProgressRepository {
         return progress ?: synchronized(this) {
