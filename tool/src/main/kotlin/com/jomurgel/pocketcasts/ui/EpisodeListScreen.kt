@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.LibraryRepository
@@ -186,6 +187,8 @@ fun EpisodeRow(episode: EpisodeEntity, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .lightClickable(onClick = onClick)
+            // Archived rows fade back so they read apart from the rest when shown.
+            .alpha(if (episode.isArchived) ARCHIVED_ALPHA else 1f)
             .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
     ) {
         LightText(
@@ -200,6 +203,8 @@ fun EpisodeRow(episode: EpisodeEntity, onClick: () -> Unit) {
         )
     }
 }
+
+private const val ARCHIVED_ALPHA = 0.4f
 
 internal fun episodeDetailLine(episode: EpisodeEntity): String {
     val date = SimpleDateFormat("MMM d", Locale.US).format(Date(episode.publishedAt))
