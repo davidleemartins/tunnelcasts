@@ -1,5 +1,6 @@
 package com.jomurgel.pocketcasts
 
+import com.jomurgel.pocketcasts.data.EpisodeSort
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.ProgressRepository
@@ -15,12 +16,12 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import com.jomurgel.pocketcasts.ui.EpisodeFilter
-import com.jomurgel.pocketcasts.ui.filterEpisodes
-import kotlinx.coroutines.test.runTest
+import com.jomurgel.pocketcasts.ui.arrangeEpisodes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
 
 private open class StubBackend : SyncBackend {
     var userStates: Map<String, List<RemoteEpisodeUserState>> = emptyMap()
@@ -156,31 +157,31 @@ class EpisodeFilterTest {
 
     @Test
     fun `archived hidden by default`() {
-        val visible = filterEpisodes(episodes, EpisodeFilter.ALL, showArchived = false)
+        val visible = arrangeEpisodes(episodes, EpisodeFilter.ALL, EpisodeSort.RELEASED_DESC, showArchived = false)
         assertEquals(listOf("a", "b", "d"), visible.map { it.uuid })
     }
 
     @Test
     fun `show archived reveals them`() {
-        val visible = filterEpisodes(episodes, EpisodeFilter.ALL, showArchived = true)
+        val visible = arrangeEpisodes(episodes, EpisodeFilter.ALL, EpisodeSort.RELEASED_DESC, showArchived = true)
         assertEquals(4, visible.size)
     }
 
     @Test
     fun `unplayed filter`() {
-        val visible = filterEpisodes(episodes, EpisodeFilter.UNPLAYED, showArchived = false)
+        val visible = arrangeEpisodes(episodes, EpisodeFilter.UNPLAYED, EpisodeSort.RELEASED_DESC, showArchived = false)
         assertEquals(listOf("a"), visible.map { it.uuid })
     }
 
     @Test
     fun `in progress filter`() {
-        val visible = filterEpisodes(episodes, EpisodeFilter.IN_PROGRESS, showArchived = false)
+        val visible = arrangeEpisodes(episodes, EpisodeFilter.IN_PROGRESS, EpisodeSort.RELEASED_DESC, showArchived = false)
         assertEquals(listOf("b"), visible.map { it.uuid })
     }
 
     @Test
     fun `archived stays hidden under filters`() {
-        val archived = filterEpisodes(listOf(episode("x", archived = true)), EpisodeFilter.ALL, false)
+        val archived = arrangeEpisodes(listOf(episode("x", archived = true)), EpisodeFilter.ALL, EpisodeSort.RELEASED_DESC, showArchived = false)
         assertNull(archived.firstOrNull())
     }
 }

@@ -264,6 +264,27 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `refresh prunes per-show settings for shows that are gone`() = runTest {
+        val pruned = mutableListOf<Set<String>>()
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+        )
+        LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
+
+        assertEquals(listOf(setOf("p1")), pruned)
+    }
+
+    @Test
+    fun `a failed subscription fetch prunes nothing`() = runTest {
+        val pruned = mutableListOf<Set<String>>()
+        val backend = FakeBackend(subscriptionsError = SyncException.Network(RuntimeException("offline")))
+        LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
+
+        assertEquals(emptyList(), pruned)
+    }
+
+    @Test
     fun `network failure keeps cached data and reports failure`() = runTest {
         podcastDao.upsertAll(listOf(PodcastEntity("p1", "Cached Show", updatedAt = 0)))
         val backend = FakeBackend(subscriptionsError = SyncException.Network(RuntimeException("offline")))

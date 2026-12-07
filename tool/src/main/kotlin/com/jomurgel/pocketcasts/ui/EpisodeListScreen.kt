@@ -4,16 +4,27 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.data.EpisodeSort
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
@@ -51,16 +62,33 @@ data class EpisodeListUiState(
     val visible: List<EpisodeEntity> = emptyList(),
     val archivedCount: Int = 0,
     val filter: EpisodeFilter = EpisodeFilter.ALL,
+    val sort: EpisodeSort = EpisodeSort.DEFAULT,
     val showArchived: Boolean = false,
 )
 
-/** Archived episodes hide by default; the filter narrows by play state. */
-internal fun filterEpisodes(
+/**
+ * Archived episodes hide unless shown, the filter narrows by play state, and
+ * the show's sort orders the rest. Unknown durations sort last either way, and
+ * ties fall back to newest first so the list doesn't shuffle between refreshes.
+ */
+internal fun arrangeEpisodes(
     episodes: List<EpisodeEntity>,
     filter: EpisodeFilter,
+    sort: EpisodeSort,
     showArchived: Boolean,
-): List<EpisodeEntity> =
-    episodes
+): List<EpisodeEntity> {
+    val byTitle = compareBy(String.CASE_INSENSITIVE_ORDER) { episode: EpisodeEntity -> episode.title }
+    // Zero means the feed never said; null sorts it last in both directions.
+    val knownDuration = { episode: EpisodeEntity -> episode.durationSec.takeIf { it > 0 } }
+    val order = when (sort) {
+        EpisodeSort.NAME_ASC -> byTitle
+        EpisodeSort.NAME_DESC -> byTitle.reversed()
+        EpisodeSort.RELEASED_ASC -> compareBy { it.publishedAt }
+        EpisodeSort.RELEASED_DESC -> compareByDescending { it.publishedAt }
+        EpisodeSort.DURATION_ASC -> compareBy(nullsLast(naturalOrder()), knownDuration)
+        EpisodeSort.DURATION_DESC -> compareBy(nullsLast(reverseOrder()), knownDuration)
+    }
+    return episodes
         .filter { showArchived || !it.isArchived }
         .filter {
             when (filter) {
@@ -69,25 +97,29 @@ internal fun filterEpisodes(
                 EpisodeFilter.IN_PROGRESS -> it.playStatus == PlayStatus.IN_PROGRESS
             }
         }
+        .sortedWith(order.thenByDescending { it.publishedAt }.thenBy { it.uuid })
+}
 
 class EpisodeListViewModel(
     repository: LibraryRepository,
-    podcastUuid: String,
+    private val libraryPrefs: LibraryPrefs,
+    private val podcastUuid: String,
 ) : LightViewModel<Unit>() {
 
+    // The play-state filter is per visit; sort and archived visibility are saved per show.
     private val filter = MutableStateFlow(EpisodeFilter.ALL)
-    private val showArchived = MutableStateFlow(false)
 
     val uiState: StateFlow<EpisodeListUiState> = combine(
         repository.episodesFor(podcastUuid),
         filter,
-        showArchived,
-    ) { episodes, activeFilter, archived ->
+        libraryPrefs.episodeView(podcastUuid),
+    ) { episodes, activeFilter, view ->
         EpisodeListUiState(
-            visible = filterEpisodes(episodes, activeFilter, archived),
+            visible = arrangeEpisodes(episodes, activeFilter, view.sort, view.showArchived),
             archivedCount = episodes.count { it.isArchived },
             filter = activeFilter,
-            showArchived = archived,
+            sort = view.sort,
+            showArchived = view.showArchived,
         )
     }.stateIn(viewModelScope, SharingStarted.Lazily, EpisodeListUiState())
 
@@ -102,7 +134,11 @@ class EpisodeListViewModel(
     }
 
     fun toggleArchived() {
-        showArchived.value = !showArchived.value
+        viewModelScope.launch { libraryPrefs.toggleShowArchived(podcastUuid) }
+    }
+
+    fun cycleSort() {
+        viewModelScope.launch { libraryPrefs.cycleEpisodeSort(podcastUuid) }
     }
 }
 
@@ -116,12 +152,24 @@ class EpisodeListScreen(
         get() = EpisodeListViewModel::class.java
 
     override fun createViewModel() =
-        EpisodeListViewModel(AppGraph.libraryRepository(lightContext), podcastUuid)
+        EpisodeListViewModel(AppGraph.libraryRepository(lightContext), AppGraph.libraryPrefs(lightContext), podcastUuid)
 
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val uiState by viewModel.uiState.collectAsState()
+        val listState = rememberLazyListState()
+
+        // The list keeps its first visible row anchored when its contents change,
+        // so rows that appear above it (newly shown archived episodes, a new
+        // order) would stay off screen. Jump to the top when the arrangement
+        // changes here, but not on coming back from an episode.
+        val arrangement = Triple(uiState.filter, uiState.sort, uiState.showArchived)
+        var shownArrangement by remember { mutableStateOf<Triple<EpisodeFilter, EpisodeSort, Boolean>?>(null) }
+        LaunchedEffect(arrangement) {
+            if (shownArrangement != null && shownArrangement != arrangement) listState.scrollToItem(0)
+            shownArrangement = arrangement
+        }
 
         LightTheme(colors = themeColors) {
             Column(
@@ -142,20 +190,16 @@ class EpisodeListScreen(
                     modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                 )
 
+                ListControl("SORT: ${uiState.sort.label}") { viewModel.cycleSort() }
+
                 if (uiState.archivedCount > 0 || uiState.showArchived) {
-                    LightText(
-                        text = if (uiState.showArchived) {
+                    ListControl(
+                        if (uiState.showArchived) {
                             "SHOWING ARCHIVED · TAP TO HIDE"
                         } else {
                             "${uiState.archivedCount} ARCHIVED HIDDEN · TAP TO SHOW"
                         },
-                        variant = LightTextVariant.Detail,
-                        lighten = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .lightClickable { viewModel.toggleArchived() }
-                            .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.25f.gridUnitsAsDp()),
-                    )
+                    ) { viewModel.toggleArchived() }
                 }
 
                 if (uiState.visible.isEmpty()) {
@@ -166,7 +210,7 @@ class EpisodeListScreen(
                         modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
                     )
                 } else {
-                    LazyColumn {
+                    LazyColumn(state = listState) {
                         items(uiState.visible, key = { it.uuid }) { episode ->
                             EpisodeRow(episode) {
                                 navigateTo(
@@ -179,6 +223,26 @@ class EpisodeListScreen(
             }
         }
     }
+}
+
+/**
+ * A full-width text control at least 48dp tall. Shorter stacked targets get
+ * their hit areas stretched into each other, so a tap near the edge of one
+ * lands on its neighbour.
+ */
+@Composable
+private fun ListControl(label: String, onClick: () -> Unit) {
+    LightText(
+        text = label,
+        variant = LightTextVariant.Detail,
+        lighten = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .lightClickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .wrapContentHeight(Alignment.CenterVertically)
+            .padding(horizontal = 1f.gridUnitsAsDp()),
+    )
 }
 
 @Composable

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -20,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.AuthRepository
@@ -309,6 +312,7 @@ private fun PodcastsHeader(
     }
 }
 
+/** At least 48dp each way so the two side-by-side targets never share a tap. */
 @Composable
 private fun HeaderControl(label: String, onClick: () -> Unit) {
     LightText(
@@ -316,7 +320,9 @@ private fun HeaderControl(label: String, onClick: () -> Unit) {
         variant = LightTextVariant.Detail,
         modifier = Modifier
             .lightClickable(onClick = onClick)
-            .padding(horizontal = 0.5f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .wrapContentSize(Alignment.Center)
+            .padding(horizontal = 0.5f.gridUnitsAsDp()),
     )
 }
 

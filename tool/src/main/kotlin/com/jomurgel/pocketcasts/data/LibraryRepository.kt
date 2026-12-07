@@ -34,6 +34,8 @@ class LibraryRepository(
     private val podcastDao: PodcastDao,
     private val episodeDao: EpisodeDao,
     private val now: () -> Long = { System.currentTimeMillis() },
+    /** Drops per-show display choices for shows that left the subscription list. */
+    private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
@@ -115,6 +117,7 @@ class LibraryRepository(
         // Files and rows go together. An empty list is a real "no
         // subscriptions": a malformed response fails to parse instead.
         podcastDao.deleteNotIn(keepUuids)
+        pruneShowPrefs(keepUuids.toSet())
 
         // Per-podcast catalogs, then that show's played/archived state so
         // badges reflect other devices. A single podcast failing shouldn't
