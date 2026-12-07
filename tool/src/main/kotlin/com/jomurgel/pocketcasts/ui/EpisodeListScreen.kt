@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -109,6 +109,9 @@ class EpisodeListViewModel(
     // The play-state filter is per visit; sort and archived visibility are saved per show.
     private val filter = MutableStateFlow(EpisodeFilter.ALL)
 
+    /** Held here so coming back from an episode returns to the same spot (see HomeViewModel). */
+    val listState = LazyListState()
+
     val uiState: StateFlow<EpisodeListUiState> = combine(
         repository.episodesFor(podcastUuid),
         filter,
@@ -158,7 +161,7 @@ class EpisodeListScreen(
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val uiState by viewModel.uiState.collectAsState()
-        val listState = rememberLazyListState()
+        val listState = viewModel.listState
 
         // The list keeps its first visible row anchored when its contents change,
         // so rows that appear above it (newly shown archived episodes, a new

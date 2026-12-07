@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,13 @@ class HomeViewModel(
 
     val authState = authRepository.authState
     val refreshState = libraryRepository.refreshState
+
+    /**
+     * Lives here rather than in the composition: the SDK drops a screen's
+     * composition while another screen covers it but keeps its view model, so
+     * this is what brings you back to the same spot.
+     */
+    val listState = LazyListState()
 
     /** Live session here, or a synced queue head from another device. */
     val showPlaying: StateFlow<Boolean> =
@@ -262,7 +270,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
             return
         }
 
-        LazyColumn {
+        LazyColumn(state = viewModel.listState) {
             // Home is podcasts only; a Now Playing surface (current episode +
             // queue) arrives with the player and navigates from the top bar.
             item {
