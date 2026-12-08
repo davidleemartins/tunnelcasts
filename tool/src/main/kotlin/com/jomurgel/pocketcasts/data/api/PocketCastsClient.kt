@@ -13,6 +13,9 @@ import kotlinx.serialization.json.Json
 const val API_BASE_URL = "https://api.pocketcasts.com"
 const val CACHE_BASE_URL = "https://cache.pocketcasts.com"
 
+/** Where the Pocket Casts apps ask for new episodes across many shows at once. */
+const val REFRESH_BASE_URL = "https://refresh.pocketcasts.com"
+
 /** Fields WILL drift on an unofficial API; never let that crash parsing. */
 val pocketCastsJson = Json {
     ignoreUnknownKeys = true

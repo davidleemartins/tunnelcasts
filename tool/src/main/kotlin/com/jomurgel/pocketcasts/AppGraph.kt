@@ -171,6 +171,7 @@ object AppGraph {
             backend = backend(context),
             podcastDao = db.podcastDao(),
             episodeDao = db.episodeDao(),
+            syncMetaDao = db.syncMetaDao(),
             pruneShowPrefs = libraryPrefs(context)::pruneShows,
         )
     }

@@ -2,6 +2,8 @@ package com.jomurgel.pocketcasts.data.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 @Serializable
 internal class EmptyRequestDto
@@ -160,4 +162,55 @@ internal data class EpisodeUserStateDto(
     @SerialName("playedUpTo") val playedUpTo: Long = 0,
     @SerialName("isDeleted") val isDeleted: Boolean = false,
     @SerialName("starred") val starred: Boolean = false,
+)
+
+// --- sync changes since a watermark (/user/sync/update read, proto3 JSON: int64s are strings) ---
+
+@Serializable
+internal data class SyncUpdateResponseDto(
+    @SerialName("lastModified") val lastModified: JsonPrimitive? = null,
+    @SerialName("records") val records: List<SyncRecordDto> = emptyList(),
+)
+
+/** One record per change; only episode records are read, the other kinds are skipped. */
+@Serializable
+internal data class SyncRecordDto(
+    @SerialName("episode") val episode: EpisodeChangeDto? = null,
+)
+
+/** Only the fields that changed are present. */
+@Serializable
+internal data class EpisodeChangeDto(
+    @SerialName("uuid") val uuid: String,
+    @SerialName("podcastUuid") val podcastUuid: String = "",
+    @SerialName("playingStatus") val playingStatus: Int? = null,
+    @SerialName("playedUpTo") val playedUpTo: JsonPrimitive? = null,
+    @SerialName("isDeleted") val isDeleted: Boolean? = null,
+    @SerialName("starred") val starred: Boolean? = null,
+)
+
+// --- new episodes across shows (refresh.pocketcasts.com/user/update, form-encoded) ---
+
+@Serializable
+internal data class RefreshEnvelopeDto(
+    @SerialName("status") val status: String = "",
+    @SerialName("message") val message: String? = null,
+    @SerialName("result") val result: RefreshResultDto? = null,
+)
+
+@Serializable
+internal data class RefreshResultDto(
+    // An object keyed by podcast uuid. Kept loose so an empty array, which some
+    // servers send for an empty map, reads as nothing new instead of an error.
+    @SerialName("podcast_updates") val podcastUpdates: JsonElement? = null,
+)
+
+@Serializable
+internal data class RefreshEpisodeDto(
+    @SerialName("uuid") val uuid: String,
+    @SerialName("url") val url: String? = null,
+    @SerialName("title") val title: String? = null,
+    @SerialName("duration_in_secs") val durationSecs: Double? = null,
+    /** "2026-12-08 09:00:00", in UTC. */
+    @SerialName("published_at") val publishedAt: String? = null,
 )

@@ -5,9 +5,13 @@ import com.jomurgel.pocketcasts.data.RefreshState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.db.SyncMetaEntity
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisode
+import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeChange
+import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeChanges
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeState
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeUserState
+import com.jomurgel.pocketcasts.data.sync.RemoteNewEpisodes
 import com.jomurgel.pocketcasts.data.sync.RemotePodcast
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
@@ -30,7 +34,28 @@ private class FakeBackend(
     var episodesErrors: Set<String> = emptySet(),
     var userStates: Map<String, List<RemoteEpisodeUserState>> = emptyMap(),
     var userStateErrors: Map<String, SyncException> = emptyMap(),
+    var newEpisodes: Map<String, RemoteNewEpisodes> = emptyMap(),
+    var newEpisodesError: SyncException? = null,
+    var changes: List<RemoteEpisodeChange> = emptyList(),
+    var changesWatermark: Long = 9_000_000,
+    var changesError: SyncException? = null,
 ) : SyncBackend {
+
+    val episodeRequests = mutableListOf<String>()
+    val newEpisodeRequests = mutableListOf<Map<String, String>>()
+    val changeRequests = mutableListOf<Long>()
+
+    override suspend fun fetchNewEpisodes(newestKnown: Map<String, String>): Map<String, RemoteNewEpisodes> {
+        newEpisodeRequests += newestKnown
+        newEpisodesError?.let { throw it }
+        return newEpisodes.filterKeys { it in newestKnown }
+    }
+
+    override suspend fun fetchEpisodeChanges(sinceMs: Long): RemoteEpisodeChanges {
+        changeRequests += sinceMs
+        changesError?.let { throw it }
+        return RemoteEpisodeChanges(changesWatermark, changes)
+    }
 
     override suspend fun fetchSubscriptions(): List<RemotePodcast> {
         subscriptionsError?.let { throw it }
@@ -38,6 +63,7 @@ private class FakeBackend(
     }
 
     override suspend fun fetchEpisodes(podcastUuid: String): List<RemoteEpisode> {
+        episodeRequests += podcastUuid
         if (podcastUuid in episodesErrors) throw SyncException.Server(500)
         return episodes[podcastUuid].orEmpty()
     }
@@ -64,10 +90,15 @@ private fun remoteEpisode(uuid: String, podcast: String, published: Long = 1000)
 class LibraryRepositoryTest {
 
     private val podcastDao = FakePodcastDao()
-    private val episodeDao = FakeEpisodeDao()
+    private val episodeDao = FakeEpisodeDao().also { it.podcasts = podcastDao }
+    private val syncMeta = FakeSyncMetaDao()
 
-    private fun repo(backend: SyncBackend) =
-        LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L })
+    init {
+        podcastDao.episodes = episodeDao
+    }
+
+    private fun repo(backend: SyncBackend, now: Long = 5000L) =
+        LibraryRepository(backend, podcastDao, episodeDao, syncMeta, now = { now })
 
     @Test
     fun `refresh populates podcasts and episodes`() = runTest {
@@ -270,7 +301,7 @@ class LibraryRepositoryTest {
             subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
             episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
         )
-        LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
+        LibraryRepository(backend, podcastDao, episodeDao, syncMeta, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
 
         assertEquals(listOf(setOf("p1")), pruned)
     }
@@ -279,7 +310,7 @@ class LibraryRepositoryTest {
     fun `a failed subscription fetch prunes nothing`() = runTest {
         val pruned = mutableListOf<Set<String>>()
         val backend = FakeBackend(subscriptionsError = SyncException.Network(RuntimeException("offline")))
-        LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
+        LibraryRepository(backend, podcastDao, episodeDao, syncMeta, now = { 5000L }, pruneShowPrefs = { pruned += it }).refresh()
 
         assertEquals(emptyList(), pruned)
     }
@@ -356,5 +387,184 @@ class LibraryRepositoryTest {
 
         assertEquals(listOf("p1"), podcastDao.allUuids())
         assertEquals(RefreshState.Idle, repository.refreshState.value)
+    }
+
+    // --- incremental refresh ---
+
+    private val now = 10_000_000_000L
+    private val watermarkKey = "episode_changes_watermark"
+
+    private fun twoShows(episodes: Map<String, List<RemoteEpisode>> = emptyMap()) = FakeBackend(
+        subscriptions = listOf(RemotePodcast("p1", "One", ""), RemotePodcast("p2", "Two", "")),
+        episodes = episodes,
+    )
+
+    private suspend fun seed(vararg episodes: EpisodeEntity) {
+        podcastDao.upsertAll(episodes.map { it.podcastUuid }.distinct().map { PodcastEntity(it, it, updatedAt = 0) })
+        episodeDao.insertIgnore(episodes.toList())
+    }
+
+    private fun stored(uuid: String, podcast: String, published: Long = 1000) =
+        EpisodeEntity(uuid = uuid, podcastUuid = podcast, title = uuid, publishedAt = published, audioUrl = "https://x/$uuid")
+
+    @Test
+    fun `first refresh pulls every show and starts the watermark just before it began`() = runTest {
+        val backend = twoShows(mapOf("p1" to listOf(remoteEpisode("e1", "p1")), "p2" to listOf(remoteEpisode("e2", "p2"))))
+        repo(backend, now).refresh()
+
+        assertEquals(listOf("p1", "p2"), backend.episodeRequests)
+        assertEquals(listOf("p1", "p2"), backend.userStateRequests)
+        assertTrue(backend.newEpisodeRequests.isEmpty())
+        assertTrue(backend.changeRequests.isEmpty())
+        assertEquals((now - 10 * 60 * 1000).toString(), syncMeta.get(watermarkKey))
+    }
+
+    @Test
+    fun `a first refresh with a failed show leaves the watermark unset so the next one pulls everything again`() = runTest {
+        val backend = twoShows().apply { userStateErrors = mapOf("p2" to SyncException.Server(500)) }
+        repo(backend, now).refresh()
+        assertEquals(null, syncMeta.get(watermarkKey))
+    }
+
+    @Test
+    fun `later refreshes ask only for what's new and what changed`() = runTest {
+        seed(stored("old1", "p1", published = 100), stored("old2", "p2", published = 100))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "7000000"))
+        val backend = twoShows().apply {
+            newEpisodes = mapOf("p1" to RemoteNewEpisodes(listOf(remoteEpisode("n1", "p1", published = 200)), complete = true))
+            changes = listOf(RemoteEpisodeChange("old2", "p2", archived = true))
+        }
+        val repository = repo(backend, now)
+        repository.refresh()
+
+        assertEquals(listOf(mapOf("p1" to "old1", "p2" to "old2")), backend.newEpisodeRequests)
+        assertTrue(backend.episodeRequests.isEmpty())
+        assertTrue(backend.userStateRequests.isEmpty())
+        assertEquals(listOf(7_000_000L), backend.changeRequests)
+
+        assertEquals("p1", episodeDao.get("n1")?.podcastUuid)
+        assertEquals(2, podcastDao.get("p1")?.episodeCount)
+        assertEquals(200, podcastDao.get("p1")?.latestEpisodeAt)
+        assertTrue(episodeDao.get("old2")!!.isArchived)
+        assertEquals("9000000", syncMeta.get(watermarkKey))
+        assertIs<RefreshState.Idle>(repository.refreshState.value)
+    }
+
+    @Test
+    fun `a change only touches the fields it carries`() = runTest {
+        seed(stored("e1", "p1").copy(starred = true, positionSec = 300, playStatus = PlayStatus.IN_PROGRESS))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "One", "")),
+            changes = listOf(RemoteEpisodeChange("e1", "p1", archived = true)),
+        )
+        repo(backend, now).refresh()
+
+        val e1 = episodeDao.get("e1")!!
+        assertTrue(e1.isArchived)
+        assertTrue(e1.starred)
+        assertEquals(300, e1.positionSec)
+        assertEquals(PlayStatus.IN_PROGRESS, e1.playStatus)
+    }
+
+    @Test
+    fun `a pending local change wins over a server change`() = runTest {
+        seed(stored("e1", "p1").copy(positionSec = 900, playStatus = PlayStatus.IN_PROGRESS))
+        episodeDao.pendingUuids += "e1"
+        episodeDao.pendingFlagUuids += "e1"
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "One", "")),
+            changes = listOf(RemoteEpisodeChange("e1", "p1", positionSec = 0, playStatus = PlayStatus.UNPLAYED, archived = true)),
+        )
+        repo(backend, now).refresh()
+
+        val e1 = episodeDao.get("e1")!!
+        assertEquals(900, e1.positionSec)
+        assertFalse(e1.isArchived)
+    }
+
+    @Test
+    fun `a newly subscribed show gets its whole catalog and state`() = runTest {
+        seed(stored("old1", "p1"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = twoShows(mapOf("p2" to listOf(remoteEpisode("e2", "p2"))))
+        repo(backend, now).refresh()
+
+        assertEquals(listOf(mapOf("p1" to "old1")), backend.newEpisodeRequests)
+        assertEquals(listOf("p2"), backend.episodeRequests)
+        assertEquals(listOf("p2"), backend.userStateRequests)
+        assertEquals(1, podcastDao.get("p2")?.episodeCount)
+    }
+
+    @Test
+    fun `a show that may have more new episodes than the server sent gets its whole catalog`() = runTest {
+        seed(stored("old1", "p1"), stored("old2", "p2"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = twoShows(mapOf("p1" to (1..12).map { remoteEpisode("n$it", "p1", published = 2000L + it) })).apply {
+            newEpisodes = mapOf("p1" to RemoteNewEpisodes((1..10).map { remoteEpisode("n$it", "p1") }, complete = false))
+        }
+        repo(backend, now).refresh()
+
+        assertEquals(listOf("p1"), backend.episodeRequests)
+        assertEquals(12, episodeDao.store.value.values.count { it.uuid.startsWith("n") })
+    }
+
+    @Test
+    fun `if the new-episode call fails, every show falls back to its catalog without reporting a failure`() = runTest {
+        seed(stored("old1", "p1"), stored("old2", "p2"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = twoShows(mapOf("p1" to listOf(remoteEpisode("n1", "p1")))).apply {
+            newEpisodesError = SyncException.Network(java.io.IOException("down"))
+        }
+        val repository = repo(backend, now)
+        repository.refresh()
+
+        assertEquals(listOf("p1", "p2"), backend.episodeRequests)
+        assertTrue(backend.userStateRequests.isEmpty())
+        assertEquals("n1", episodeDao.get("n1")?.uuid)
+        assertIs<RefreshState.Idle>(repository.refreshState.value)
+    }
+
+    @Test
+    fun `a failed change pull keeps the old watermark and says so`() = runTest {
+        seed(stored("old1", "p1"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "4242"))
+        val backend = FakeBackend(subscriptions = listOf(RemotePodcast("p1", "One", ""))).apply {
+            changesError = SyncException.Server(503)
+        }
+        val repository = repo(backend, now)
+        repository.refresh()
+
+        assertEquals("4242", syncMeta.get(watermarkKey))
+        assertIs<RefreshState.Failed>(repository.refreshState.value)
+    }
+
+    @Test
+    fun `signed out during the change pull ends the refresh`() = runTest {
+        seed(stored("old1", "p1"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "4242"))
+        val backend = FakeBackend(subscriptions = listOf(RemotePodcast("p1", "One", ""))).apply {
+            changesError = SyncException.SignedOut
+        }
+        val repository = repo(backend, now)
+        repository.refresh()
+
+        val state = repository.refreshState.value
+        assertIs<RefreshState.Failed>(state)
+        assertEquals("Session expired. Sign in again.", state.message)
+    }
+
+    @Test
+    fun `subscription details still update for a show with nothing new`() = runTest {
+        seed(stored("old1", "p1"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = FakeBackend(subscriptions = listOf(RemotePodcast("p1", "Renamed", "New Author", dateAddedMs = 77)))
+        repo(backend, now).refresh()
+
+        val p1 = podcastDao.get("p1")!!
+        assertEquals("Renamed", p1.title)
+        assertEquals("New Author", p1.author)
+        assertEquals(77, p1.dateAdded)
     }
 }

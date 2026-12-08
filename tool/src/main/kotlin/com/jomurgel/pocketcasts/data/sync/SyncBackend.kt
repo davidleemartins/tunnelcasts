@@ -21,7 +21,38 @@ interface SyncBackend {
 
     /** Push archive/starred changes; throws SyncException on failure. */
     suspend fun pushEpisodeFlags(changes: List<RemoteEpisodeFlagChange>)
+
+    /**
+     * Episodes published after the episode given for each show in
+     * [newestKnown] (podcast uuid to episode uuid). Shows with nothing new
+     * are left out of the result.
+     */
+    suspend fun fetchNewEpisodes(newestKnown: Map<String, String>): Map<String, RemoteNewEpisodes>
+
+    /** Episode state changed on the account since [sinceMs], and the watermark to ask from next time. */
+    suspend fun fetchEpisodeChanges(sinceMs: Long): RemoteEpisodeChanges
 }
+
+data class RemoteNewEpisodes(
+    val episodes: List<RemoteEpisode>,
+    /** False when the service may have left some out; fetch the whole catalog instead. */
+    val complete: Boolean,
+)
+
+/** One episode's changed state. Null fields didn't change. */
+data class RemoteEpisodeChange(
+    val uuid: String,
+    val podcastUuid: String,
+    val positionSec: Long? = null,
+    val playStatus: Int? = null,
+    val archived: Boolean? = null,
+    val starred: Boolean? = null,
+)
+
+data class RemoteEpisodeChanges(
+    val watermarkMs: Long,
+    val changes: List<RemoteEpisodeChange>,
+)
 
 data class RemoteEpisodeUserState(
     val uuid: String,

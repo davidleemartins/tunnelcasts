@@ -107,6 +107,21 @@ data class ServerEpisodeState(
     val starred: Boolean,
 )
 
+/** One episode's changed server state; null fields stay as they are. */
+data class ServerEpisodeChange(
+    val uuid: String,
+    val positionSec: Long? = null,
+    val playStatus: Int? = null,
+    val archived: Boolean? = null,
+    val starred: Boolean? = null,
+)
+
+/** A show's newest stored episode, or null when none has been fetched yet. */
+data class NewestEpisode(
+    @ColumnInfo(name = "podcast_uuid") val podcastUuid: String,
+    @ColumnInfo(name = "episode_uuid") val episodeUuid: String?,
+)
+
 /** Single-table key/value store for sync watermarks. */
 @Entity(tableName = "sync_meta")
 data class SyncMetaEntity(

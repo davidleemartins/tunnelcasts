@@ -66,6 +66,12 @@ private class FakeQueueBackend : SyncBackend {
     override suspend fun fetchEpisodeUserStates(podcastUuid: String): List<com.jomurgel.pocketcasts.data.sync.RemoteEpisodeUserState> = emptyList()
 
     override suspend fun pushEpisodeFlags(changes: List<com.jomurgel.pocketcasts.data.sync.RemoteEpisodeFlagChange>) = Unit
+
+    override suspend fun fetchNewEpisodes(newestKnown: Map<String, String>) =
+        emptyMap<String, com.jomurgel.pocketcasts.data.sync.RemoteNewEpisodes>()
+
+    override suspend fun fetchEpisodeChanges(sinceMs: Long) =
+        com.jomurgel.pocketcasts.data.sync.RemoteEpisodeChanges(sinceMs, emptyList())
 }
 
 private fun item(uuid: String) = QueueItem(uuid, "p-$uuid", "Episode $uuid", "https://cdn.test/$uuid.mp3")

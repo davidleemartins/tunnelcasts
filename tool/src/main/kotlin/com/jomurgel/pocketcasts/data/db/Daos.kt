@@ -58,6 +58,22 @@ interface PodcastDao {
     @Query("SELECT COUNT(*) FROM podcasts")
     suspend fun count(): Int
 
+    /** Subscription details for a show whose catalog wasn't fetched this time. */
+    @Query(
+        "UPDATE podcasts SET title = :title, author = :author, updated_at = :updatedAt, " +
+            "date_added = COALESCE(:dateAdded, date_added) WHERE uuid = :uuid",
+    )
+    suspend fun updateSubscription(uuid: String, title: String, author: String, updatedAt: Long, dateAdded: Long?)
+
+    /** Recounts a show from its stored episodes, after new ones were added without a full catalog. */
+    @Query(
+        "UPDATE podcasts SET " +
+            "episode_count = (SELECT COUNT(*) FROM episodes WHERE podcast_uuid = :uuid), " +
+            "latest_episode_at = (SELECT MAX(published_at) FROM episodes WHERE podcast_uuid = :uuid) " +
+            "WHERE uuid = :uuid",
+    )
+    suspend fun recountEpisodes(uuid: String)
+
     @Query("SELECT uuid FROM podcasts")
     suspend fun allUuids(): List<String>
 }
@@ -155,6 +171,41 @@ interface EpisodeDao {
             "FROM podcasts p",
     )
     fun observeBadgeStats(): Flow<List<PodcastBadgeStats>>
+
+    @Query(
+        "SELECT p.uuid AS podcast_uuid, (SELECT e.uuid FROM episodes e WHERE e.podcast_uuid = p.uuid " +
+            "ORDER BY e.published_at DESC LIMIT 1) AS episode_uuid FROM podcasts p",
+    )
+    suspend fun newestEpisodes(): List<NewestEpisode>
+
+    /**
+     * Changes from another device, where each record carries only the fields
+     * that changed. Same guards as the full overlay: a pending local push wins.
+     */
+    @Transaction
+    suspend fun applyServerChanges(changes: List<ServerEpisodeChange>, updatedAt: Long) {
+        changes.forEach {
+            if (it.positionSec != null || it.playStatus != null) {
+                applyServerProgressChange(it.uuid, it.positionSec, it.playStatus, updatedAt)
+            }
+            if (it.archived != null || it.starred != null) {
+                applyServerFlagChange(it.uuid, it.archived, it.starred)
+            }
+        }
+    }
+
+    @Query(
+        "UPDATE episodes SET position_sec = COALESCE(:positionSec, position_sec), " +
+            "play_status = COALESCE(:playStatus, play_status), position_updated_at = :updatedAt " +
+            "WHERE uuid = :uuid AND uuid NOT IN (SELECT episode_uuid FROM pending_progress)",
+    )
+    suspend fun applyServerProgressChange(uuid: String, positionSec: Long?, playStatus: Int?, updatedAt: Long)
+
+    @Query(
+        "UPDATE episodes SET is_archived = COALESCE(:archived, is_archived), starred = COALESCE(:starred, starred) " +
+            "WHERE uuid = :uuid AND uuid NOT IN (SELECT episode_uuid FROM pending_episode_state)",
+    )
+    suspend fun applyServerFlagChange(uuid: String, archived: Boolean?, starred: Boolean?)
 
     /** Server flags overlay; skipped while a local flag push is pending. */
     @Query(

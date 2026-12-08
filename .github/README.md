@@ -37,12 +37,13 @@ So this is a tool for the Light Phone III that signs into your Pocket Casts acco
 
 ## What leaves your phone
 
-The tool talks to two hosts, both run by Pocket Casts, plus whichever server hosts the audio for an episode you play or download.
+The tool talks to three hosts, all run by Pocket Casts, plus whichever server hosts the audio for an episode you play or download. Every request says it's from Slowcast, with a link back to this repo.
 
 | Where | What gets sent |
 | --- | --- |
 | `api.pocketcasts.com` | Your email and password at sign-in. After that an access token, your listening positions, played/archived/starred state, and Up Next changes. |
-| `cache.pocketcasts.com` | The ID of a podcast, to fetch its episode list. No account details. |
+| `refresh.pocketcasts.com` | The IDs of your podcasts and of the newest episode the tool has for each, to ask what's new. No account details. |
+| `cache.pocketcasts.com` | The ID of a podcast, to fetch its whole episode list the first time, or when lots is new. No account details. |
 | The podcast's audio host | A plain request for the audio file, same as any podcast app makes. |
 
 That's all of it. No analytics, no crash reporting, no ads, and nothing goes to me.

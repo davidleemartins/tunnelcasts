@@ -10,6 +10,8 @@ import com.jomurgel.pocketcasts.data.api.UpNextSyncRequestDto
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 
 /** Maps Pocket Casts wire types to the backend-neutral domain types. */
 class PocketCastsSyncBackend(
@@ -109,6 +111,55 @@ class PocketCastsSyncBackend(
         )
     }
 
+    override suspend fun fetchNewEpisodes(newestKnown: Map<String, String>): Map<String, RemoteNewEpisodes> {
+        val result = mutableMapOf<String, RemoteNewEpisodes>()
+        newestKnown.entries.chunked(REFRESH_BATCH_SIZE).forEach { batch ->
+            api.podcastUpdates(batch.map { it.key }, batch.map { it.value }).forEach { (podcastUuid, episodes) ->
+                result[podcastUuid] = RemoteNewEpisodes(
+                    episodes = episodes.mapNotNull { episode ->
+                        val url = episode.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        RemoteEpisode(
+                            uuid = episode.uuid,
+                            podcastUuid = podcastUuid,
+                            title = episode.title.orEmpty(),
+                            publishedAtMs = utcToEpochMs(episode.publishedAt),
+                            durationSec = (episode.durationSecs ?: 0.0).toLong(),
+                            audioUrl = url,
+                        )
+                    },
+                    complete = episodes.size < REFRESH_EPISODE_CAP,
+                )
+            }
+        }
+        return result
+    }
+
+    override suspend fun fetchEpisodeChanges(sinceMs: Long): RemoteEpisodeChanges {
+        val response = api.syncChanges(
+            SyncUpdateRequestDto(
+                deviceUtcTimeMs = now(),
+                lastModified = sinceMs,
+                deviceId = DEVICE_ID,
+                records = emptyList(),
+            ),
+        )
+        val watermark = response.lastModified?.content?.toLongOrNull()
+            ?: throw SyncException.Server(200, "Sync response had no lastModified")
+        return RemoteEpisodeChanges(
+            watermarkMs = watermark,
+            changes = response.records.mapNotNull { it.episode }.map {
+                RemoteEpisodeChange(
+                    uuid = it.uuid,
+                    podcastUuid = it.podcastUuid,
+                    positionSec = it.playedUpTo?.content?.toDoubleOrNull()?.toLong(),
+                    playStatus = it.playingStatus?.coerceIn(PlayStatus.UNPLAYED, PlayStatus.COMPLETE),
+                    archived = it.isDeleted,
+                    starred = it.starred,
+                )
+            },
+        )
+    }
+
     override suspend fun fetchInProgress(): List<RemoteEpisodeState> =
         api.inProgress().episodes.mapNotNull { state ->
             val podcastUuid = state.podcastUuid ?: return@mapNotNull null
@@ -122,6 +173,25 @@ class PocketCastsSyncBackend(
 }
 
 private const val DEVICE_ID = "lightphone-pocketcasts"
+
+// The Pocket Casts app sends at least 100 shows per refresh request.
+private const val REFRESH_BATCH_SIZE = 100
+
+// The refresh server returns at most this many new episodes per show; a show
+// that hits it may have more, so the caller fetches its whole catalog.
+private const val REFRESH_EPISODE_CAP = 10
+
+private val UTC_TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneOffset.UTC)
+
+/** "2026-12-08 09:00:00" as the refresh server writes it, in UTC. */
+internal fun utcToEpochMs(value: String?): Long {
+    if (value.isNullOrBlank()) return 0
+    return try {
+        Instant.from(UTC_TIMESTAMP.parse(value)).toEpochMilli()
+    } catch (_: Exception) {
+        isoToEpochMs(value)
+    }
+}
 
 internal fun isoToEpochMs(value: String?): Long = isoToEpochMsOrNull(value) ?: 0
 

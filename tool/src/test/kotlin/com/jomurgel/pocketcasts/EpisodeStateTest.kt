@@ -41,6 +41,12 @@ private open class StubBackend : SyncBackend {
         throwOnPush?.let { throw it }
         pushedFlags += listOf(changes)
     }
+
+    override suspend fun fetchNewEpisodes(newestKnown: Map<String, String>) =
+        emptyMap<String, com.jomurgel.pocketcasts.data.sync.RemoteNewEpisodes>()
+
+    override suspend fun fetchEpisodeChanges(sinceMs: Long) =
+        com.jomurgel.pocketcasts.data.sync.RemoteEpisodeChanges(sinceMs, emptyList())
 }
 
 private fun episode(uuid: String, archived: Boolean = false, starred: Boolean = false, status: Int = PlayStatus.UNPLAYED, position: Long = 0) =
@@ -115,7 +121,7 @@ class EpisodeStateOverlayTest {
     private val episodeDao = FakeEpisodeDao()
     private val backend = StubBackend()
 
-    private fun library() = LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L })
+    private fun library() = LibraryRepository(backend, podcastDao, episodeDao, FakeSyncMetaDao(), now = { 5000L })
 
     @Test
     fun `overlay applies archive starred and progress`() = runTest {

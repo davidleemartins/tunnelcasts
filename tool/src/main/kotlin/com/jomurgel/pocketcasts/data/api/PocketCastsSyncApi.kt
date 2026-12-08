@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts.data.api
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -13,19 +14,26 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import io.ktor.http.parameters
 import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Authorized calls to api.pocketcasts.com plus unauthenticated catalog reads
- * from cache.pocketcasts.com. Every authorized call retries exactly once
- * after a 401 by refreshing through the shared AuthSession.
+ * Authorized calls to api.pocketcasts.com plus unauthenticated reads from
+ * cache.pocketcasts.com (catalogs) and refresh.pocketcasts.com (new
+ * episodes). Every authorized call retries exactly once after a 401 by
+ * refreshing through the shared AuthSession.
  */
 class PocketCastsSyncApi(
     private val client: HttpClient,
     private val session: AuthSession,
     private val apiBase: String = API_BASE_URL,
     private val cacheBase: String = CACHE_BASE_URL,
+    private val refreshBase: String = REFRESH_BASE_URL,
 ) {
 
     internal suspend fun podcastList(): PodcastListResponseDto =
@@ -43,6 +51,45 @@ class PocketCastsSyncApi(
     /** Push archive/starred flags as sync records; response is ignorable. */
     internal suspend fun pushEpisodeRecords(request: SyncUpdateRequestDto) {
         authorizedPostNoContent("$apiBase/user/sync/update", request)
+    }
+
+    /** Episode records changed since [SyncUpdateRequestDto.lastModified], plus the next watermark. */
+    internal suspend fun syncChanges(request: SyncUpdateRequestDto): SyncUpdateResponseDto =
+        authorizedPost("$apiBase/user/sync/update", request)
+
+    /**
+     * New episodes for each show after the episode listed for it, from the
+     * refresh server the Pocket Casts apps use. Needs no account. The server
+     * can answer "poll" while it fetches feeds; that means ask again shortly.
+     */
+    internal suspend fun podcastUpdates(podcasts: List<String>, lastEpisodes: List<String>): Map<String, List<RefreshEpisodeDto>> {
+        repeat(REFRESH_ATTEMPTS) { attempt ->
+            val response = guard {
+                client.submitForm(
+                    url = "$refreshBase/user/update",
+                    formParameters = parameters {
+                        append("podcasts", podcasts.joinToString(","))
+                        append("last_episodes", lastEpisodes.joinToString(","))
+                        append("push_on", "false")
+                    },
+                )
+            }
+            if (!response.status.isSuccess()) throw SyncException.Server(response.status.value)
+            val envelope: RefreshEnvelopeDto = response.parse()
+            when (envelope.status) {
+                "ok" -> {
+                    val updates = envelope.result?.podcastUpdates as? JsonObject ?: return emptyMap()
+                    return try {
+                        pocketCastsJson.decodeFromJsonElement<Map<String, List<RefreshEpisodeDto>>>(updates)
+                    } catch (error: SerializationException) {
+                        throw SyncException.Server(response.status.value, "Unreadable response: ${error.message}")
+                    }
+                }
+                "poll" -> if (attempt < REFRESH_ATTEMPTS - 1) delay(if (attempt < 4) 5_000 else 10_000)
+                else -> throw SyncException.Server(response.status.value, envelope.message)
+            }
+        }
+        throw SyncException.Server(HttpStatusCode.Accepted.value, "Refresh server still busy")
     }
 
     /** Push one episode's position/status. Response body is empty. */
@@ -112,3 +159,6 @@ class PocketCastsSyncApi(
         throw SyncException.Server(status.value, "Unreadable response: ${error.message}")
     }
 }
+
+// The Pocket Casts app gives up after six tries, waiting 5s then 10s between them.
+private const val REFRESH_ATTEMPTS = 6

@@ -5,7 +5,13 @@ import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.data.db.PodcastDao
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.db.ServerEpisodeChange
 import com.jomurgel.pocketcasts.data.db.ServerEpisodeState
+import com.jomurgel.pocketcasts.data.db.SyncMetaDao
+import com.jomurgel.pocketcasts.data.db.SyncMetaEntity
+import com.jomurgel.pocketcasts.data.sync.RemoteEpisode
+import com.jomurgel.pocketcasts.data.sync.RemoteNewEpisodes
+import com.jomurgel.pocketcasts.data.sync.RemotePodcast
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import java.io.File
@@ -33,6 +39,7 @@ class LibraryRepository(
     private val backend: SyncBackend,
     private val podcastDao: PodcastDao,
     private val episodeDao: EpisodeDao,
+    private val syncMetaDao: SyncMetaDao,
     private val now: () -> Long = { System.currentTimeMillis() },
     /** Drops per-show display choices for shows that left the subscription list. */
     private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
@@ -76,7 +83,11 @@ class LibraryRepository(
     @Volatile
     private var pulling: Job? = null
 
-    /** Full pull: subscriptions, per-podcast catalogs, then progress overlay. */
+    /**
+     * Subscriptions, then new episodes, then played/archived/starred state,
+     * then the in-progress overlay. Only the first refresh after sign-in (or
+     * after updating from a version without the watermark) pulls every show.
+     */
     suspend fun refresh() {
         if (_refreshState.value == RefreshState.Refreshing) return
         _refreshState.value = RefreshState.Refreshing
@@ -119,48 +130,79 @@ class LibraryRepository(
         podcastDao.deleteNotIn(keepUuids)
         pruneShowPrefs(keepUuids.toSet())
 
-        // Per-podcast catalogs, then that show's played/archived state so
-        // badges reflect other devices. A single podcast failing shouldn't
-        // sink the whole refresh; remember the failure, keep going.
+        // Only shows with episodes stored can ask for "what's new since".
+        // Never-fetched shows, or every show if that call fails, get their
+        // whole catalog instead.
+        val newest = episodeDao.newestEpisodes()
+            .mapNotNull { row -> row.episodeUuid?.let { row.podcastUuid to it } }
+            .toMap()
+        val known = subscriptions.mapNotNull { podcast -> newest[podcast.uuid]?.let { podcast.uuid to it } }.toMap()
+        val updates: Map<String, RemoteNewEpisodes>? = try {
+            if (known.isEmpty()) emptyMap() else backend.fetchNewEpisodes(known)
+        } catch (error: SyncException) {
+            if (error is SyncException.SignedOut) throw error
+            null
+        }
+
+        // Without a watermark there's no "changed since", so every show's
+        // state is pulled once. The watermark starts a little before this
+        // refresh to cover any gap between this clock and the server's;
+        // changes in the overlap are applied twice, which is harmless.
+        val watermark = syncMetaDao.get(KEY_EPISODE_WATERMARK)?.toLongOrNull()
+
+        // A single podcast failing shouldn't sink the whole refresh; remember
+        // the failure, keep going.
         var failures = 0
         subscriptions.forEach { podcast ->
-            val episodes = try {
-                backend.fetchEpisodes(podcast.uuid)
-            } catch (error: SyncException) {
-                if (error is SyncException.SignedOut) throw error
-                failures++
-                return@forEach
+            val isNew = podcast.uuid !in known
+            val fresh = updates?.get(podcast.uuid)
+            if (isNew || updates == null || fresh?.complete == false) {
+                val episodes = try {
+                    backend.fetchEpisodes(podcast.uuid)
+                } catch (error: SyncException) {
+                    if (error is SyncException.SignedOut) throw error
+                    failures++
+                    return@forEach
+                }
+                storeCatalog(podcast, episodes, timestamp)
+            } else {
+                podcastDao.updateSubscription(podcast.uuid, podcast.title, podcast.author, timestamp, podcast.dateAddedMs)
+                if (fresh != null && fresh.episodes.isNotEmpty()) {
+                    episodeDao.upsertCatalog(fresh.episodes.map { it.toEntity() })
+                    podcastDao.recountEpisodes(podcast.uuid)
+                }
             }
-            podcastDao.upsertAll(
-                listOf(
-                    PodcastEntity(
-                        uuid = podcast.uuid,
-                        title = podcast.title,
-                        author = podcast.author,
-                        episodeCount = episodes.size,
-                        latestEpisodeAt = episodes.maxOfOrNull { it.publishedAtMs },
-                        updatedAt = timestamp,
-                        dateAdded = podcast.dateAddedMs,
-                    ),
-                ),
-            )
-            episodeDao.upsertCatalog(
-                episodes.map {
-                    EpisodeEntity(
-                        uuid = it.uuid,
-                        podcastUuid = it.podcastUuid,
-                        title = it.title,
-                        publishedAt = it.publishedAtMs,
-                        durationSec = it.durationSec,
-                        audioUrl = it.audioUrl,
-                    )
-                },
-            )
+            if (watermark == null || isNew) {
+                try {
+                    pullEpisodeStates(podcast.uuid)
+                } catch (error: SyncException) {
+                    if (error is SyncException.SignedOut) throw error
+                    failures++
+                }
+            }
+        }
+
+        var changesFailed = false
+        if (watermark == null) {
+            // A show whose state didn't arrive would stay stale until opened,
+            // so the full pull runs again next time instead.
+            if (failures == 0) {
+                syncMetaDao.put(SyncMetaEntity(KEY_EPISODE_WATERMARK, (timestamp - WATERMARK_MARGIN_MS).toString()))
+            }
+        } else {
             try {
-                pullEpisodeStates(podcast.uuid)
+                val result = backend.fetchEpisodeChanges(watermark)
+                episodeDao.applyServerChanges(
+                    result.changes.map {
+                        ServerEpisodeChange(it.uuid, it.positionSec, it.playStatus, it.archived, it.starred)
+                    },
+                    timestamp,
+                )
+                // Only once they're stored: a failure above asks again from the old one.
+                syncMetaDao.put(SyncMetaEntity(KEY_EPISODE_WATERMARK, result.watermarkMs.toString()))
             } catch (error: SyncException) {
                 if (error is SyncException.SignedOut) throw error
-                failures++
+                changesFailed = true
             }
         }
 
@@ -174,11 +216,28 @@ class LibraryRepository(
             )
         }
 
-        _refreshState.value = if (failures > 0) {
-            RefreshState.Failed("$failures show(s) failed to refresh")
-        } else {
-            RefreshState.Idle
+        _refreshState.value = when {
+            failures > 0 -> RefreshState.Failed("$failures show(s) failed to refresh")
+            changesFailed -> RefreshState.Failed("Played and archived changes didn't sync. Try again.")
+            else -> RefreshState.Idle
         }
+    }
+
+    private suspend fun storeCatalog(podcast: RemotePodcast, episodes: List<RemoteEpisode>, timestamp: Long) {
+        podcastDao.upsertAll(
+            listOf(
+                PodcastEntity(
+                    uuid = podcast.uuid,
+                    title = podcast.title,
+                    author = podcast.author,
+                    episodeCount = episodes.size,
+                    latestEpisodeAt = episodes.maxOfOrNull { it.publishedAtMs },
+                    updatedAt = timestamp,
+                    dateAdded = podcast.dateAddedMs,
+                ),
+            ),
+        )
+        episodeDao.upsertCatalog(episodes.map { it.toEntity() })
     }
 
     fun clearRefreshError() {
@@ -193,3 +252,15 @@ private fun SyncException.toUserMessage(): String = when (this) {
     is SyncException.Server -> "Pocket Casts is unavailable ($status). Showing saved library."
     is SyncException.SignedOut -> "Session expired. Sign in again."
 }
+
+private fun RemoteEpisode.toEntity() = EpisodeEntity(
+    uuid = uuid,
+    podcastUuid = podcastUuid,
+    title = title,
+    publishedAt = publishedAtMs,
+    durationSec = durationSec,
+    audioUrl = audioUrl,
+)
+
+private const val KEY_EPISODE_WATERMARK = "episode_changes_watermark"
+private const val WATERMARK_MARGIN_MS = 10 * 60 * 1000L

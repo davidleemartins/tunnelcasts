@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.NewestEpisode
 import com.jomurgel.pocketcasts.data.db.PendingEpisodeStateDao
 import com.jomurgel.pocketcasts.data.db.PendingEpisodeStateEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
@@ -53,6 +54,24 @@ class FakePodcastDao : PodcastDao {
     }
 
     override suspend fun count(): Int = store.value.size
+
+    override suspend fun updateSubscription(uuid: String, title: String, author: String, updatedAt: Long, dateAdded: Long?) {
+        val existing = store.value[uuid] ?: return
+        store.value = store.value + (
+            uuid to existing.copy(title = title, author = author, updatedAt = updatedAt, dateAdded = dateAdded ?: existing.dateAdded)
+            )
+    }
+
+    /** Set by tests that need episode counts; the real DAO reads the episodes table. */
+    var episodes: FakeEpisodeDao? = null
+
+    override suspend fun recountEpisodes(uuid: String) {
+        val existing = store.value[uuid] ?: return
+        val stored = episodes?.store?.value?.values?.filter { it.podcastUuid == uuid }.orEmpty()
+        store.value = store.value + (
+            uuid to existing.copy(episodeCount = stored.size, latestEpisodeAt = stored.maxOfOrNull { it.publishedAt })
+            )
+    }
 
     override suspend fun allUuids(): List<String> = store.value.keys.toList()
 }
@@ -163,6 +182,37 @@ class FakeEpisodeDao : EpisodeDao {
 
     override suspend fun downloadedEpisodes(): List<EpisodeEntity> =
         store.value.values.filter { it.downloadState == com.jomurgel.pocketcasts.data.db.DownloadState.DONE }
+
+    /** Set by tests so the newest-episode query can see which shows exist. */
+    var podcasts: FakePodcastDao? = null
+
+    override suspend fun newestEpisodes(): List<NewestEpisode> =
+        podcasts?.store?.value?.keys.orEmpty().map { podcastUuid ->
+            NewestEpisode(
+                podcastUuid,
+                store.value.values.filter { it.podcastUuid == podcastUuid }.maxByOrNull { it.publishedAt }?.uuid,
+            )
+        }
+
+    override suspend fun applyServerProgressChange(uuid: String, positionSec: Long?, playStatus: Int?, updatedAt: Long) {
+        if (uuid in pendingUuids) return
+        val existing = store.value[uuid] ?: return
+        store.value = store.value + (
+            uuid to existing.copy(
+                positionSec = positionSec ?: existing.positionSec,
+                playStatus = playStatus ?: existing.playStatus,
+                positionUpdatedAt = updatedAt,
+            )
+            )
+    }
+
+    override suspend fun applyServerFlagChange(uuid: String, archived: Boolean?, starred: Boolean?) {
+        if (uuid in pendingFlagUuids) return
+        val existing = store.value[uuid] ?: return
+        store.value = store.value + (
+            uuid to existing.copy(isArchived = archived ?: existing.isArchived, starred = starred ?: existing.starred)
+            )
+    }
 
     override suspend fun applyServerFlags(uuid: String, archived: Boolean, starred: Boolean) {
         if (uuid in pendingFlagUuids) return
