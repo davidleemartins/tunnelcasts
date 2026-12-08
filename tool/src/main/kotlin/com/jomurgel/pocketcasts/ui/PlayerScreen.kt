@@ -1,6 +1,7 @@
 package com.jomurgel.pocketcasts.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,8 +11,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -27,6 +32,7 @@ import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.playback.AUDIO_UNAVAILABLE
 import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.jomurgel.pocketcasts.playback.PlaybackController
+import com.jomurgel.pocketcasts.playback.SleepTimer
 import com.jomurgel.pocketcasts.playback.detachedSpeechHandle
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -172,6 +178,12 @@ class PlayerViewModel(
     fun skipBack() = controller.skipBack()
     fun skipForward() = controller.skipForward()
     fun cycleSpeed() = controller.cycleSpeed()
+
+    val sleepTimer = controller.sleepTimer
+
+    fun sleepLabel() = controller.sleepLabel()
+
+    fun cycleSleepTimer() = controller.cycleSleepTimer()
 }
 
 class PlayerScreen(
@@ -205,6 +217,16 @@ class PlayerScreen(
         val queue by viewModel.queue.collectAsState()
         val clearArmed by viewModel.clearArmed.collectAsState()
         val queueHeadEpisode by viewModel.queueHeadEpisode.collectAsState()
+        val sleepTimer by viewModel.sleepTimer.collectAsState()
+        var sleepLabel by remember { mutableStateOf(viewModel.sleepLabel()) }
+        // The countdown only needs redrawing while it's on screen.
+        LaunchedEffect(sleepTimer) {
+            while (true) {
+                sleepLabel = viewModel.sleepLabel()
+                if (sleepTimer !is SleepTimer.Timed) break
+                delay(1_000)
+            }
+        }
         val currentEpisode by viewModel.currentEpisode.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -320,6 +342,18 @@ class PlayerScreen(
                                     )
                             }
                         }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        LightText(
+                            text = sleepLabel,
+                            variant = LightTextVariant.Fine,
+                            lighten = sleepTimer == SleepTimer.Off,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .wrapContentHeight()
+                                .lightClickable { viewModel.cycleSleepTimer() },
+                        )
                     }
 
                     // Nothing loaded yet: show where the synced episode was left off.

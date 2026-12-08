@@ -49,6 +49,9 @@ const val QUEUE_SETTLE_MS = 250L
 /** How long a freshly loaded item gets to report its length before we stop waiting to seek into it. */
 const val SEEK_READY_TIMEOUT_MS = 15_000L
 
+/** How often a running sleep timer checks the clock. */
+private const val SLEEP_CHECK_INTERVAL_MS = 1_000L
+
 val SPEED_PRESETS = listOf(0.8f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f)
 
 /**
@@ -67,6 +70,8 @@ class PlaybackController(
     private val upNextQueue: UpNextQueue,
     private val episodeLookup: suspend (String) -> EpisodeEntity? = { null },
     private val podcastTitleLookup: suspend (String) -> String = { "" },
+    /** Monotonic, so the sleep timer ignores changes to the phone's clock. */
+    private val elapsedNow: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private var handle: PlayerHandle? = null
     private var samplerJob: Job? = null
@@ -107,6 +112,10 @@ class PlaybackController(
 
     private val _error = MutableStateFlow<LightAudioError?>(null)
     val error: StateFlow<LightAudioError?> = _error.asStateFlow()
+
+    private val _sleepTimer = MutableStateFlow<SleepTimer>(SleepTimer.Off)
+    val sleepTimer: StateFlow<SleepTimer> = _sleepTimer.asStateFlow()
+    private var sleepJob: Job? = null
 
     suspend fun attach(factory: () -> PlayerHandle): Boolean {
         val existing = handle
@@ -168,6 +177,9 @@ class PlaybackController(
                 val next = upNextQueue.queue.value
                 // "Now playing" moves off this episode before it's recorded as
                 // finished, or the sampler could write its position back over it.
+                // Marking it played ends it, as far as "sleep at the end of the episode" goes.
+                val sleepNow = _sleepTimer.value == SleepTimer.EndOfEpisode
+                if (sleepNow) setSleepTimer(SleepTimer.Off)
                 if (next.isEmpty()) {
                     _nowPlaying.value = null
                     loadedQueue = emptyList()
@@ -177,10 +189,11 @@ class PlaybackController(
                 } else {
                     val resumeSec = episodeLookup(next.first().episodeUuid)?.positionSec
                         ?.takeIf { it > RESUME_MIN_POSITION_SEC } ?: 0
-                    if (wasPlaying) _isPreparing.value = true
+                    val keepPlaying = wasPlaying && !sleepNow
+                    if (keepPlaying) _isPreparing.value = true
                     loadIntoPlayer(player, next, resumeSec * 1000)
                     lastRecordedSec = resumeSec
-                    if (wasPlaying) player.play()
+                    if (keepPlaying) player.play()
                 }
             } else {
                 upNextQueue.remove(episode.uuid)
@@ -267,6 +280,7 @@ class PlaybackController(
     fun reset() {
         samplerJob?.cancel()
         samplerJob = null
+        setSleepTimer(SleepTimer.Off)
         // Cleared first so the pause that follows records nothing.
         _nowPlaying.value = null
         loadedQueue = emptyList()
@@ -292,6 +306,45 @@ class PlaybackController(
 
     fun skipForward() {
         handle?.skipForward()
+    }
+
+    /** Steps through off, 15, 30 and 60 minutes, and the end of the episode. */
+    fun cycleSleepTimer() {
+        setSleepTimer(_sleepTimer.value.next(elapsedNow()))
+    }
+
+    fun sleepLabel(): String = _sleepTimer.value.label(elapsedNow())
+
+    /**
+     * Lives here rather than on the player screen, so it keeps counting with
+     * the tool closed: the audio service holds this process while playing.
+     * Pausing by hand doesn't stop it, the same as Pocket Casts.
+     */
+    private fun setSleepTimer(timer: SleepTimer) {
+        sleepJob?.cancel()
+        sleepJob = null
+        _sleepTimer.value = timer
+        if (timer !is SleepTimer.Timed) return
+        sleepJob = scope.launch {
+            // Checked every second against the clock instead of one long wait,
+            // which a dozing phone could stretch past the deadline.
+            while (true) {
+                val left = timer.endsAtMs - elapsedNow()
+                if (left <= 0) break
+                delay(minOf(left, SLEEP_CHECK_INTERVAL_MS))
+            }
+            _sleepTimer.value = SleepTimer.Off
+            sleepJob = null
+            pauseForSleep()
+        }
+    }
+
+    /** Ran out while already paused: nothing to stop. */
+    private fun pauseForSleep() {
+        val player = handle ?: return
+        if (!player.isPlaying.value && !_isPreparing.value) return
+        _isPreparing.value = false
+        player.pause()
     }
 
     fun cycleSpeed() {
@@ -399,6 +452,7 @@ class PlaybackController(
     /** Cancels the mirror/sampler coroutines. Tests only — the real
      * controller lives for the whole process. */
     fun shutdownForTest() {
+        sleepJob?.cancel()
         samplerJob?.cancel()
         mirrorJobs.forEach { it.cancel() }
         mirrorJobs.clear()
@@ -413,6 +467,12 @@ class PlaybackController(
                 val next = nowPlayingFor(loadedQueue[index])
                 lastKnownIndex = index
                 _nowPlaying.value = next
+                if (_sleepTimer.value == SleepTimer.EndOfEpisode) {
+                    // The next episode has only just started; stop it at its beginning.
+                    setSleepTimer(SleepTimer.Off)
+                    _isPreparing.value = false
+                    handle?.pause()
+                }
                 finished.forEach { done ->
                     val durationSec = episodeLookup(done.episodeUuid)?.durationSec ?: 0
                     progressRepository.recordCompleted(done.episodeUuid, done.podcastUuid, durationSec)
@@ -457,6 +517,7 @@ class PlaybackController(
             _nowPlaying.value = null
             loadedQueue = emptyList()
             lastKnownIndex = 0
+            if (_sleepTimer.value == SleepTimer.EndOfEpisode) setSleepTimer(SleepTimer.Off)
         }
         upNextQueue.sync()
     }

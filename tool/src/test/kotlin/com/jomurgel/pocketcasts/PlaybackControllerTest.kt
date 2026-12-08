@@ -21,6 +21,7 @@ import com.jomurgel.pocketcasts.playback.SEEK_READY_TIMEOUT_MS
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
+import com.jomurgel.pocketcasts.playback.SleepTimer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -654,6 +656,126 @@ class PlaybackControllerTest {
         assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
         assertEquals(PlayStatus.UNPLAYED, pendingDao.rows["e1"]?.status)
         assertEquals(0, pendingDao.rows["e1"]?.positionSec)
+        controller.shutdownForTest()
+    }
+
+    // --- sleep timer ---
+
+    private val minute = 60_000L
+
+    private fun TestScope.sleepController(handle: FakePlayerHandle) =
+        PlaybackController(
+            this, progressRepo(), queue,
+            episodeLookup = { episodeDao.get(it) },
+            elapsedNow = { testScheduler.currentTime },
+        )
+
+    @Test
+    fun `a timed sleep timer pauses at its deadline and saves the place`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = sleepController(handle)
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        handle.positionMs.value = 600_000L
+
+        controller.cycleSleepTimer()
+        assertEquals("SLEEP 15:00", controller.sleepLabel())
+        advanceTimeBy(15 * minute - 2_000)
+        runCurrent()
+        assertTrue(handle.isPlaying.value)
+
+        advanceTimeBy(3_000)
+        runCurrent()
+        assertFalse(handle.isPlaying.value)
+        assertEquals(SleepTimer.Off, controller.sleepTimer.value)
+        assertEquals(600, pendingDao.rows["e1"]?.positionSec)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `pausing and resuming by hand keeps the original deadline`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = sleepController(handle)
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.cycleSleepTimer()
+        advanceTimeBy(5 * minute)
+        controller.togglePlayPause()
+        advanceTimeBy(5 * minute)
+        controller.togglePlayPause()
+        runCurrent()
+        assertEquals("SLEEP 5:00", controller.sleepLabel())
+
+        advanceTimeBy(5 * minute + 2_000)
+        runCurrent()
+        assertFalse(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `a timer that runs out while paused just turns off`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = sleepController(handle)
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.cycleSleepTimer()
+        controller.togglePlayPause()
+        advanceTimeBy(16 * minute)
+        runCurrent()
+        assertEquals(SleepTimer.Off, controller.sleepTimer.value)
+
+        controller.togglePlayPause()
+        advanceTimeBy(30 * minute)
+        runCurrent()
+        assertTrue(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `end of episode pauses at the start of the next one instead of playing it`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = sleepController(handle)
+        queue.playLast(queueItem("x"))
+        queue.playLast(queueItem("y"))
+        assertTrue(controller.attach { handle })
+        controller.playFromQueue()
+        runCurrent()
+
+        repeat(4) { controller.cycleSleepTimer() }
+        assertEquals(SleepTimer.EndOfEpisode, controller.sleepTimer.value)
+
+        handle.currentMediaItemIndex.value = 1
+        runCurrent()
+
+        assertEquals("y", controller.nowPlaying.value?.episodeUuid)
+        assertFalse(handle.isPlaying.value)
+        assertEquals(SleepTimer.Off, controller.sleepTimer.value)
+        assertEquals(PlayStatus.COMPLETE, pendingDao.rows["x"]?.status)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `stopping the session cancels the timer`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = sleepController(handle)
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.cycleSleepTimer()
+        controller.reset()
+        assertEquals(SleepTimer.Off, controller.sleepTimer.value)
+        advanceTimeBy(20 * minute)
+        runCurrent()
         controller.shutdownForTest()
     }
 }
