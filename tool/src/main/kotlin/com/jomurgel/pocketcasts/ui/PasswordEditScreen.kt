@@ -79,7 +79,7 @@ class PasswordEditScreen(
 
         LightTheme(colors = themeColors) {
             Surface {
-                Column(modifier = Modifier.fillMaxSize().background(LightThemeTokens.colors.background)) {
+                Column(modifier = Modifier.fillMaxSize().swipeBack { goBack(null) }.background(LightThemeTokens.colors.background)) {
                     LightTopBar(
                         leftButton = LightBarButton.LightIcon(
                             icon = LightIcons.BACK,

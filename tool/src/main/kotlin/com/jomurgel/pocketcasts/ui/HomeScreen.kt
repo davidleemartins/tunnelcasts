@@ -193,6 +193,9 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Home is the top: an edge swipe has nowhere to go back to, but
+                    // it still mustn't fall through as a tap on the show underneath.
+                    .swipeBack {}
                     .background(LightThemeTokens.colors.background),
             ) {
                 LightTopBar(

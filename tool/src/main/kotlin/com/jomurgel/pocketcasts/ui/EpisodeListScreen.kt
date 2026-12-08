@@ -178,6 +178,7 @@ class EpisodeListScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .swipeBack { goBack(null) }
                     .background(LightThemeTokens.colors.background),
             ) {
                 LightTopBar(
