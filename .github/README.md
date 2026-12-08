@@ -7,8 +7,12 @@ I've used Pocket Casts for years, and the one thing keeping a smartphone in my p
 So this is a tool for the Light Phone III that signs into your Pocket Casts account and picks up where your other devices left off. It's called Slowcast now (it started out called Pocket Casts, which wasn't my name to use).
 
 <p>
-  <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts, sorted by name, with unfinished-episode counts" width="320">
-  <img src="screenshots/player.png" alt="The Now Playing screen streaming an episode" width="320">
+  <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts by name, with a dot on shows whose newest episode hasn't been started" width="320">
+  <img src="screenshots/player.png" alt="The Now Playing screen streaming an episode, with Up Next, the sleep timer and playback speed" width="320">
+</p>
+<p>
+  <img src="screenshots/episodes.png" alt="A show's episode list sorted by name, with its archived episodes hidden" width="320">
+  <img src="screenshots/episode.png" alt="An episode's actions: play now, play next, play last, mark played, archive, star and download" width="320">
 </p>
 
 **This is unofficial.** Slowcast isn't made by, endorsed by, or affiliated with Pocket Casts or Automattic, and you need a Pocket Casts account to use it. It talks to the same API their own apps use, which is undocumented and could change or close whenever they like. If that happens, this tool breaks until someone (probably me) fixes it.
@@ -20,9 +24,12 @@ So this is a tool for the Light Phone III that signs into your Pocket Casts acco
 - Streams episodes, or downloads them for offline listening
 - Keeps playing with the screen off or after you leave the tool
 - Syncs listening position both ways — start on the web, finish on the phone
-- Syncs Up Next both ways: play next, play last, remove, move to top
-- Archive and star, synced with your account
-- Play/pause, 15-second skips, playback speed
+- Syncs Up Next both ways: play next, play last, remove, move to top, clear
+- Mark played or unplayed, archive and star, all synced with your account
+- Play/pause, 15-second skips (on the lock screen too), playback speed
+- A sleep timer: 15, 30 or 60 minutes, or the end of the episode
+- Swipe in from the left edge to go back
+- Refreshes in a few seconds by asking only for what changed, the way the Pocket Casts apps do
 - Sorts your podcasts by name, latest release or date added, either direction
 - Badges the way the app does them: a count of unfinished episodes, or a dot when the newest one hasn't been started
 - Remembers each show's episode order (the same six Pocket Casts offers) and whether its archived episodes are showing

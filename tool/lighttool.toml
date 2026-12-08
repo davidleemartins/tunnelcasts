@@ -1,8 +1,8 @@
 [tool]
 id = "com.jomurgel.pocketcasts"
 label = "Slowcast"
-versionCode = 2
-versionName = "0.2.0"
+versionCode = 3
+versionName = "0.2.1"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]
 capabilities = ["detached-audio"]
 # orientation lock omitted on purpose: stock AOSP letterboxes fixed-orientation

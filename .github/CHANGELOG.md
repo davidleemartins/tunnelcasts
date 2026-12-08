@@ -2,6 +2,18 @@
 
 Every build that goes to Light gets an entry here, newest first. The number in parentheses is the `versionCode` in `tool/lighttool.toml`, which has to go up by one with each build. Each entry has a matching tag, `pocketcasts-v<version>`.
 
+## 0.2.1 (build 3) — 2026-12-08
+
+A new name and the small stuff that came up once people started using it. It's called Slowcast now, since "Pocket Casts" was never mine to put on it. Nothing about your account or library changes, and it updates in place like before.
+
+- Mark an episode played or unplayed from its screen. Marking the one that's playing moves on to the next thing in Up Next.
+- A sleep timer on the player: 15, 30 or 60 minutes, or the end of the episode. It keeps counting with the screen off.
+- CLEAR on Up Next, with a second tap to confirm, so a stray one doesn't empty it
+- Swipe in from the left edge to go back. Before, that swipe opened whatever row your thumb started on (thanks for the report).
+- Refresh takes a few seconds instead of a minute. It now asks only for new episodes and for what changed since last time, using the same calls the Pocket Casts apps make. The first refresh after updating is still the slow one, once.
+- The player shows an episode's length before the audio has loaded, instead of 0:00
+- Every request now says it's from Slowcast, with a link to this repo, and there's a "not affiliated" line under sign in and at the bottom of Settings
+
 ## 0.2.0 (build 2) — 2026-12-07
 
 The first round of things I kept reaching for and not finding. Mostly ways to make a library of 115 shows less of a wall, borrowed straight from the Pocket Casts app.
