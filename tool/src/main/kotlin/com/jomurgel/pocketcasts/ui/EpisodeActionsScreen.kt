@@ -19,6 +19,7 @@ import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.toQueueItem
 import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
@@ -86,6 +87,17 @@ class EpisodeActionsViewModel(
         }
     }
 
+    fun togglePlayed() {
+        val episode = _episode.value ?: return
+        viewModelScope.launch {
+            if (episode.playStatus == PlayStatus.COMPLETE) {
+                controller.markUnplayed(episode)
+            } else {
+                controller.markPlayed(episode)
+            }
+        }
+    }
+
     fun deleteDownload() {
         viewModelScope.launch { downloadManager.delete(episodeUuid) }
     }
@@ -123,7 +135,7 @@ class EpisodeActionsViewModel(
     }
 }
 
-/** Episode detail: play now, queue next/last, download, archive and star. */
+/** Episode detail: play now, queue next/last, mark played, download, archive and star. */
 class EpisodeActionsScreen(
     sealedActivity: SealedLightActivity,
     private val episodeUuid: String,
@@ -215,6 +227,9 @@ class EpisodeActionsScreen(
                     ActionRow("PLAY NOW") { viewModel.playNow() }
                     ActionRow("PLAY NEXT") { viewModel.playNext() }
                     ActionRow("PLAY LAST") { viewModel.playLast() }
+                    ActionRow(if (current.playStatus == PlayStatus.COMPLETE) "MARK UNPLAYED" else "MARK PLAYED") {
+                        viewModel.togglePlayed()
+                    }
 
                     ActionRow(if (current.isArchived) "UNARCHIVE" else "ARCHIVE") { viewModel.toggleArchived() }
                     ActionRow(if (current.starred) "UNSTAR" else "STAR") { viewModel.toggleStarred() }

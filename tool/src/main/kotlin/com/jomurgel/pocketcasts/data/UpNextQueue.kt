@@ -111,6 +111,18 @@ class UpNextQueue(
         }
     }
 
+    /** Everything after the current episode goes, as one removal per episode. */
+    suspend fun clearUpcoming() {
+        mutex.withLock {
+            ensureLoaded()
+            val upcoming = _queue.value.drop(1)
+            if (upcoming.isEmpty()) return
+            _queue.value = _queue.value.take(1)
+            writeQueue(_queue.value)
+            upcoming.forEach { appendChange(QueueChange(QueueAction.REMOVE, now(), it)) }
+        }
+    }
+
     /** Move an upcoming episode to just after the current one. */
     suspend fun moveToTop(episodeUuid: String) {
         val item = _queue.value.firstOrNull { it.episodeUuid == episodeUuid } ?: return

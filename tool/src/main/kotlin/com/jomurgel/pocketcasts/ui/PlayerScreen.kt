@@ -6,12 +6,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
@@ -42,12 +46,16 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -70,6 +78,13 @@ class PlayerViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
     val queue = upNextQueue.queue
+
+    /** Up Next's first episode, for the clock before anything is loaded here. */
+    val queueHeadEpisode: StateFlow<EpisodeEntity?> = upNextQueue.queue
+        .map { it.firstOrNull()?.episodeUuid }
+        .distinctUntilChanged()
+        .flatMapLatest { uuid -> if (uuid == null) flowOf(null) else library.observeEpisode(uuid) }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
     val positionMs = controller.positionMs
     val durationMs = controller.durationMs
     val isPlaying = controller.isPlaying
@@ -123,6 +138,29 @@ class PlayerViewModel(
         }
     }
 
+    private val _clearArmed = MutableStateFlow(false)
+
+    /** True for a few seconds after the first tap on CLEAR; a second tap clears. */
+    val clearArmed = _clearArmed.asStateFlow()
+    private var disarmClear: Job? = null
+
+    fun tapClear() {
+        disarmClear?.cancel()
+        if (_clearArmed.value) {
+            _clearArmed.value = false
+            viewModelScope.launch {
+                upNextQueue.clearUpcoming()
+                upNextQueue.sync()
+            }
+        } else {
+            _clearArmed.value = true
+            disarmClear = viewModelScope.launch {
+                delay(CLEAR_CONFIRM_MS)
+                _clearArmed.value = false
+            }
+        }
+    }
+
     fun moveToTop(episodeUuid: String) {
         viewModelScope.launch {
             upNextQueue.moveToTop(episodeUuid)
@@ -165,6 +203,8 @@ class PlayerScreen(
         val playbackError by viewModel.playbackError.collectAsState()
         val attachError by viewModel.attachError.collectAsState()
         val queue by viewModel.queue.collectAsState()
+        val clearArmed by viewModel.clearArmed.collectAsState()
+        val queueHeadEpisode by viewModel.queueHeadEpisode.collectAsState()
         val currentEpisode by viewModel.currentEpisode.collectAsState()
 
         LightTheme(colors = themeColors) {
@@ -233,6 +273,8 @@ class PlayerScreen(
 
                     UpNextSection(
                         upcoming = queue.drop(1),
+                        clearArmed = clearArmed,
+                        onClear = viewModel::tapClear,
                         onRemove = viewModel::removeFromQueue,
                         onMoveToTop = viewModel::moveToTop,
                         onDownload = viewModel::downloadQueued,
@@ -280,9 +322,13 @@ class PlayerScreen(
                         }
                     }
 
+                    // Nothing loaded yet: show where the synced episode was left off.
+                    val idleHead = queueHeadEpisode.takeIf { nowPlaying == null }
+                    val clockPositionMs = idleHead?.let { it.positionSec * 1000 } ?: positionMs
+                    val clockDurationMs = shownDurationMs(durationMs, currentEpisode ?: idleHead)
                     Row(modifier = Modifier.fillMaxWidth()) {
                         LightText(
-                            text = "${formatClock(positionMs)} / ${formatClock(durationMs)}",
+                            text = "${formatClock(clockPositionMs)} / ${formatClock(clockDurationMs)}",
                             variant = LightTextVariant.Fine,
                             monospace = true,
                             modifier = Modifier.weight(1f),
@@ -337,17 +383,35 @@ class PlayerScreen(
 @Composable
 private fun UpNextSection(
     upcoming: List<QueueItem>,
+    clearArmed: Boolean,
+    onClear: () -> Unit,
     onRemove: (String) -> Unit,
     onMoveToTop: (String) -> Unit,
     onDownload: (String) -> Unit,
 ) {
     if (upcoming.isEmpty()) return
-    LightText(
-        text = "UP NEXT (${upcoming.size})",
-        variant = LightTextVariant.Detail,
-        lighten = true,
-        modifier = Modifier.padding(top = 1f.gridUnitsAsDp(), bottom = 0.25f.gridUnitsAsDp()),
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 0.5f.gridUnitsAsDp()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LightText(
+            text = "UP NEXT (${upcoming.size})",
+            variant = LightTextVariant.Detail,
+            lighten = true,
+            modifier = Modifier.weight(1f),
+        )
+        // Two taps, so a stray one can't empty the queue. Tall enough for a
+        // thumb without its touch area being stretched into the row below.
+        LightText(
+            text = if (clearArmed) "TAP AGAIN TO CLEAR" else "CLEAR",
+            variant = LightTextVariant.Detail,
+            lighten = !clearArmed,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .wrapContentHeight()
+                .lightClickable(onClick = onClear),
+        )
+    }
     upcoming.take(5).forEach { item ->
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 0.25f.gridUnitsAsDp())) {
             LightText(
@@ -417,3 +481,9 @@ internal fun formatClock(ms: Long): String {
 
 internal fun formatSpeed(speed: Float): String =
     if (speed == speed.toLong().toFloat()) "${speed.toLong()}x" else "${speed}x"
+
+private const val CLEAR_CONFIRM_MS = 3_000L
+
+/** The player only knows the length once the audio loads; until then, the listed one. */
+internal fun shownDurationMs(playerDurationMs: Long, episode: EpisodeEntity?): Long =
+    playerDurationMs.takeIf { it > 0 } ?: ((episode?.durationSec ?: 0) * 1000)

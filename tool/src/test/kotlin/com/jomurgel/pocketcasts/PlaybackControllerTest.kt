@@ -23,6 +23,7 @@ import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -548,5 +549,124 @@ class PlaybackControllerTest {
         assertEquals(null, controller.nowPlaying.value)
         assertEquals(false, handle.isPlaying.value)
         controller.shutdownForTest()
+    }
+
+    @Test
+    fun `marking a queued episode played records it finished and takes it out of Up Next`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode(), episode(uuid = "e2")))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        queue.playLast(queueItem("e2"))
+        advanceTimeBy(QUEUE_SETTLE_MS + 1)
+        runCurrent()
+
+        controller.markPlayed(episode(uuid = "e2"))
+        advanceTimeBy(QUEUE_SETTLE_MS + 1)
+        runCurrent()
+
+        assertEquals(PlayStatus.COMPLETE, pendingDao.rows["e2"]?.status)
+        assertEquals(listOf("e1"), queue.queue.value.map { it.episodeUuid })
+        assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
+        assertTrue(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `marking the playing episode played moves on to the next one`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode(), episode(uuid = "e2")))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        queue.playLast(queueItem("e2"))
+        advanceTimeBy(QUEUE_SETTLE_MS + 1)
+        runCurrent()
+        handle.positionMs.value = 600_000L
+
+        controller.markPlayed(episode())
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS * 3)
+        runCurrent()
+
+        assertEquals("e2", controller.nowPlaying.value?.episodeUuid)
+        assertEquals(listOf("Episode e2"), handle.titles())
+        assertTrue(handle.isPlaying.value)
+        assertEquals(listOf("e2"), queue.queue.value.map { it.episodeUuid })
+        // The sampler kept running and must not have put e1 back in progress.
+        assertEquals(PlayStatus.COMPLETE, pendingDao.rows["e1"]?.status)
+        assertEquals(PlayStatus.COMPLETE, episodeDao.get("e1")?.playStatus)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `marking the playing episode played with nothing after it stops`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.markPlayed(episode())
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS * 2)
+        runCurrent()
+
+        assertEquals(null, controller.nowPlaying.value)
+        assertFalse(handle.isPlaying.value)
+        assertEquals(emptyList(), queue.queue.value)
+        assertEquals(PlayStatus.COMPLETE, pendingDao.rows["e1"]?.status)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `marking an episode unplayed resets it to the start`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode(positionSec = 900)))
+
+        controller.markUnplayed(episode(positionSec = 900))
+        runCurrent()
+
+        assertEquals(PlayStatus.UNPLAYED, pendingDao.rows["e1"]?.status)
+        assertEquals(0, pendingDao.rows["e1"]?.positionSec)
+        assertEquals(0, episodeDao.get("e1")?.positionSec)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `marking the playing episode unplayed pauses it at the start`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        handle.positionMs.value = 600_000L
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS + 1)
+        runCurrent()
+
+        controller.markUnplayed(episode())
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS * 2)
+        runCurrent()
+
+        assertFalse(handle.isPlaying.value)
+        assertEquals(0L, handle.positionMs.value)
+        assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
+        assertEquals(PlayStatus.UNPLAYED, pendingDao.rows["e1"]?.status)
+        assertEquals(0, pendingDao.rows["e1"]?.positionSec)
+        controller.shutdownForTest()
+    }
+}
+
+class ShownDurationTest {
+    @Test
+    fun `the player's length wins once it knows it`() {
+        assertEquals(2_000_000L, com.jomurgel.pocketcasts.ui.shownDurationMs(2_000_000L, episode(durationSec = 1800)))
+    }
+
+    @Test
+    fun `before the audio loads, the listed length shows instead of zero`() {
+        assertEquals(1_800_000L, com.jomurgel.pocketcasts.ui.shownDurationMs(0L, episode(durationSec = 1800)))
+        assertEquals(0L, com.jomurgel.pocketcasts.ui.shownDurationMs(0L, null))
     }
 }

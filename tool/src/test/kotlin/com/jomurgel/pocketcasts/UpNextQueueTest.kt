@@ -123,6 +123,31 @@ class UpNextQueueTest {
     }
 
     @Test
+    fun `clearUpcoming keeps the current episode and removes the rest, one change each`() = runTest {
+        queue.playNow(item("a"))
+        queue.playLast(item("b"))
+        queue.playLast(item("c"))
+        queue.clearUpcoming()
+        assertEquals(listOf("a"), uuids())
+
+        queue.sync()
+        val removals = backend.lastChanges.filter { it.action == QueueAction.REMOVE }
+        assertEquals(listOf("b", "c"), removals.map { it.episodeUuid })
+    }
+
+    @Test
+    fun `clearUpcoming with nothing after the current episode changes nothing`() = runTest {
+        queue.playNow(item("a"))
+        queue.sync()
+        queue.clearUpcoming()
+        assertEquals(listOf("a"), uuids())
+
+        backend.lastChanges = emptyList()
+        queue.sync()
+        assertEquals(emptyList(), backend.lastChanges)
+    }
+
+    @Test
     fun `moveToTop reorders an upcoming episode behind the head`() = runTest {
         queue.playNow(item("a"))
         queue.playLast(item("b"))

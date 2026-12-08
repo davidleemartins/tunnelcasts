@@ -154,6 +154,58 @@ class PlaybackController(
         scope.launch { upNextQueue.sync() }
     }
 
+    /**
+     * Finished, whether or not it was listened to. It leaves Up Next, as in
+     * Pocket Casts, and if it's the one playing, the next episode takes its
+     * place (or playback stops when nothing is queued).
+     */
+    suspend fun markPlayed(episode: EpisodeEntity) {
+        playerMutex.withLock {
+            val player = handle
+            if (_nowPlaying.value?.episodeUuid == episode.uuid && player != null) {
+                val wasPlaying = player.isPlaying.value || _isPreparing.value
+                upNextQueue.remove(episode.uuid)
+                val next = upNextQueue.queue.value
+                // "Now playing" moves off this episode before it's recorded as
+                // finished, or the sampler could write its position back over it.
+                if (next.isEmpty()) {
+                    _nowPlaying.value = null
+                    loadedQueue = emptyList()
+                    lastKnownIndex = 0
+                    _isPreparing.value = false
+                    player.stop()
+                } else {
+                    val resumeSec = episodeLookup(next.first().episodeUuid)?.positionSec
+                        ?.takeIf { it > RESUME_MIN_POSITION_SEC } ?: 0
+                    if (wasPlaying) _isPreparing.value = true
+                    loadIntoPlayer(player, next, resumeSec * 1000)
+                    lastRecordedSec = resumeSec
+                    if (wasPlaying) player.play()
+                }
+            } else {
+                upNextQueue.remove(episode.uuid)
+            }
+            progressRepository.recordCompleted(episode.uuid, episode.podcastUuid, episode.durationSec)
+        }
+        scope.launch { upNextQueue.sync() }
+    }
+
+    /** Back to the start and not started. If it's the one playing, it pauses there. */
+    suspend fun markUnplayed(episode: EpisodeEntity) {
+        playerMutex.withLock {
+            val player = handle
+            if (_nowPlaying.value?.episodeUuid == episode.uuid && player != null) {
+                _isPreparing.value = false
+                player.pause()
+                player.seekTo(0)
+                _positionMs.value = 0
+                // The pause records the position; at 0 with this already set, it skips.
+                lastRecordedSec = 0
+            }
+            progressRepository.recordUnplayed(episode.uuid, episode.podcastUuid, episode.durationSec)
+        }
+    }
+
     /** Start whatever is at the head of the synced queue (e.g. from the web). */
     suspend fun playFromQueue() {
         playerMutex.withLock {

@@ -43,6 +43,11 @@ class ProgressRepository(
         write(episodeUuid, podcastUuid, durationSec, durationSec, PlayStatus.COMPLETE)
     }
 
+    /** Back to the start and not started, as if it had never been played. */
+    suspend fun recordUnplayed(episodeUuid: String, podcastUuid: String, durationSec: Long) {
+        write(episodeUuid, podcastUuid, 0, durationSec, PlayStatus.UNPLAYED)
+    }
+
     private suspend fun write(
         episodeUuid: String,
         podcastUuid: String,
