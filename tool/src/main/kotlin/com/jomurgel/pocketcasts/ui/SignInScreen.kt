@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.NOT_AFFILIATED
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.SignInResult
 import com.jomurgel.pocketcasts.data.api.AuthError
@@ -166,6 +167,12 @@ class SignInScreen(sealedActivity: SealedLightActivity) :
                         .fillMaxWidth()
                         .lightClickable { viewModel.signIn() }
                         .padding(1f.gridUnitsAsDp()),
+                )
+                LightText(
+                    text = NOT_AFFILIATED,
+                    variant = LightTextVariant.Detail,
+                    lighten = true,
+                    modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
                 )
             }
         }

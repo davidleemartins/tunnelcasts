@@ -1,5 +1,6 @@
 package com.jomurgel.pocketcasts.data.api
 
+import com.jomurgel.pocketcasts.USER_AGENT
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
@@ -32,7 +33,7 @@ fun pocketCastsHttpClient(engine: HttpClientEngine? = null): HttpClient {
             connectTimeoutMillis = 15_000
             requestTimeoutMillis = 30_000
         }
-        install(UserAgent) { agent = "LightPocketCasts/0.1 (Light Phone tool)" }
+        install(UserAgent) { agent = USER_AGENT }
     }
     return if (engine != null) HttpClient(engine, config) else HttpClient(OkHttp, config)
 }

@@ -1,15 +1,17 @@
-# Pocket Casts for the Light Phone
+# Slowcast
+
+A podcast tool for the Light Phone, for your Pocket Casts account.
 
 I've used Pocket Casts for years, and the one thing keeping a smartphone in my pocket was the podcast queue on it. LightOS ships a perfectly good Podcast tool — but it doesn't know what I listened to on my laptop this morning, and I didn't want to go back to dragging MP3s around like it's 2006.
 
-So this is a tool for the Light Phone III that signs into your Pocket Casts account and picks up where your other devices left off.
+So this is a tool for the Light Phone III that signs into your Pocket Casts account and picks up where your other devices left off. It's called Slowcast now (it started out called Pocket Casts, which wasn't my name to use).
 
 <p>
   <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts, sorted by name, with unfinished-episode counts" width="320">
   <img src="screenshots/player.png" alt="The Now Playing screen streaming an episode" width="320">
 </p>
 
-**This is unofficial.** It isn't made by, endorsed by, or affiliated with Pocket Casts or Automattic. It talks to the same API their web player uses, which is undocumented and could change or close whenever they like. If that happens, this tool breaks until someone (probably me) fixes it.
+**This is unofficial.** Slowcast isn't made by, endorsed by, or affiliated with Pocket Casts or Automattic, and you need a Pocket Casts account to use it. It talks to the same API their own apps use, which is undocumented and could change or close whenever they like. If that happens, this tool breaks until someone (probably me) fixes it.
 
 ## What it does
 

@@ -1,6 +1,6 @@
 [tool]
 id = "com.jomurgel.pocketcasts"
-label = "Pocket Casts"
+label = "Slowcast"
 versionCode = 2
 versionName = "0.2.0"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]

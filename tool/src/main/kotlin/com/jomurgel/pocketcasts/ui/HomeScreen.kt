@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.TOOL_NAME
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
 import com.jomurgel.pocketcasts.data.BadgeMode
@@ -203,7 +204,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                     } else {
                         null
                     },
-                    center = LightTopBarCenter.Text("Pocket Casts"),
+                    center = LightTopBarCenter.Text(TOOL_NAME),
                     rightButton = LightBarButton.Text(
                         text = "SETTINGS",
                         onClick = { navigateTo(screenFactory = { SettingsScreen(it) }) },
@@ -230,7 +231,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     @Composable
     private fun SignedOutContent() {
         LightText(
-            text = "Listen to your Pocket Casts subscriptions on your Light Phone.",
+            text = "A quiet podcast tool. Sign in with your Pocket Casts account.",
             variant = LightTextVariant.Copy,
             lighten = true,
             modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
