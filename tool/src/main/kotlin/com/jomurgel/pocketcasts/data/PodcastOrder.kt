@@ -53,3 +53,10 @@ private fun byDate(descending: Boolean, date: (PodcastEntity) -> Long?): Compara
 // Pocket Casts files "The Daily" under D.
 private fun sortableTitle(title: String): String =
     if (title.startsWith("the ", ignoreCase = true)) title.substring(4) else title
+
+/** How the Podcasts screen lays shows out. The grids need covers, so they only apply with artwork on. */
+enum class PodcastsView(val label: String) {
+    LIST("List"),
+    SMALL_GRID("Small grid"),
+    LARGE_GRID("Large grid"),
+}

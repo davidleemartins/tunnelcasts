@@ -4,6 +4,8 @@ import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.DataStoreTokenStore
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.NetworkPolicy
+import com.jomurgel.pocketcasts.data.toConnection
 import com.jomurgel.pocketcasts.data.api.AuthSession
 import com.jomurgel.pocketcasts.data.api.PocketCastsAuthApi
 import com.jomurgel.pocketcasts.data.api.PocketCastsSyncApi
@@ -54,6 +56,9 @@ object AppGraph {
     @Volatile
     private var episodeState: EpisodeStateRepository? = null
 
+    @Volatile
+    private var network: NetworkPolicy? = null
+
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
 
@@ -82,6 +87,13 @@ object AppGraph {
     }
 
     fun libraryPrefs(context: SealedLightContext) = LibraryPrefs(context.dataStore)
+
+    // One per process: it remembers a "stream on mobile data" yes for the rest of the session.
+    fun networkPolicy(context: SealedLightContext): NetworkPolicy {
+        return network ?: synchronized(this) {
+            network ?: NetworkPolicy { context.connectivity.currentStatus.toConnection() }.also { network = it }
+        }
+    }
 
     fun progressRepository(context: SealedLightContext): ProgressRepository {
         return progress ?: synchronized(this) {

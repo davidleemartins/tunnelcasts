@@ -1,6 +1,7 @@
 package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.db.MIGRATION_2_3
+import com.jomurgel.pocketcasts.data.db.MIGRATION_3_4
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -38,7 +39,48 @@ class DatabaseMigrationTest {
             addedColumnStatements(from = 2, to = 3),
         )
     }
+
+    @Test
+    fun `migration 3 to 4 creates exactly the new tables`() {
+        assertEquals(3, MIGRATION_3_4.startVersion)
+        assertEquals(4, MIGRATION_3_4.endVersion)
+        assertEquals(addedTableStatements(from = 3, to = 4), MIGRATION_3_4.statements)
+    }
+
+    @Test
+    fun `version 4 adds show notes and artwork and leaves every other table alone`() {
+        assertEquals(setOf("show_notes", "artwork"), entities(4).keys - entities(3).keys)
+    }
 }
+
+/**
+ * The CREATE statements for tables in [to] that aren't in [from], in schema
+ * order. Fails if any table that was already there changed at all.
+ */
+private fun addedTableStatements(from: Int, to: Int): List<String> {
+    val old = entities(from)
+    val new = entities(to)
+    assertEquals(emptySet(), old.keys - new.keys, "tables removed")
+    old.forEach { (table, entity) -> assertEquals(entity, new.getValue(table), "$table changed") }
+    return createSql(to)
+        .filterKeys { it !in old }
+        .flatMap { (table, sql) -> listOf(sql.replace("\${TABLE_NAME}", table)) + indexSql(to, table) }
+}
+
+private fun createSql(version: Int): Map<String, String> =
+    rawEntities(version).associate {
+        it.getValue("tableName").jsonPrimitive.content to it.getValue("createSql").jsonPrimitive.content
+    }
+
+private fun indexSql(version: Int, table: String): List<String> =
+    rawEntities(version).first { it.getValue("tableName").jsonPrimitive.content == table }["indices"]
+        ?.jsonArray.orEmpty()
+        .map { it.jsonObject.getValue("createSql").jsonPrimitive.content.replace("\${TABLE_NAME}", table) }
+
+private fun rawEntities(version: Int): List<JsonObject> =
+    Json.parseToJsonElement(File(SCHEMAS, "$version.json").readText()).jsonObject
+        .getValue("database").jsonObject.getValue("entities").jsonArray
+        .map { it.jsonObject }
 
 /**
  * The ALTER statements that turn schema [from] into [to]. Fails if anything

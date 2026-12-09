@@ -24,8 +24,22 @@ internal val MIGRATION_2_3 = SqlMigration(
     listOf("ALTER TABLE podcasts ADD COLUMN date_added INTEGER"),
 )
 
+/** 0.3.0: cached show notes, and when each show's cover was last checked. */
+internal val MIGRATION_3_4 = SqlMigration(
+    3,
+    4,
+    listOf(
+        "CREATE TABLE IF NOT EXISTS `show_notes` (`episode_uuid` TEXT NOT NULL, `text` TEXT NOT NULL, " +
+            "`fetched_at` INTEGER NOT NULL, PRIMARY KEY(`episode_uuid`), FOREIGN KEY(`episode_uuid`) " +
+            "REFERENCES `episodes`(`uuid`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "CREATE TABLE IF NOT EXISTS `artwork` (`podcast_uuid` TEXT NOT NULL, `etag` TEXT, " +
+            "`fetched_at` INTEGER NOT NULL, `missing` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`podcast_uuid`), " +
+            "FOREIGN KEY(`podcast_uuid`) REFERENCES `podcasts`(`uuid`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    ),
+)
+
 /**
  * Every upgrade path, oldest first. Updates must never lose a library, so
  * there is no destructive fallback: a missing step fails loudly in testing.
  */
-internal val ALL_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3)
+internal val ALL_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4)

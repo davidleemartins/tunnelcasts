@@ -10,8 +10,10 @@ import androidx.room.RoomDatabase
         PendingProgressEntity::class,
         PendingEpisodeStateEntity::class,
         SyncMetaEntity::class,
+        ShowNotesEntity::class,
+        ArtworkEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class PocketCastsDatabase : RoomDatabase() {

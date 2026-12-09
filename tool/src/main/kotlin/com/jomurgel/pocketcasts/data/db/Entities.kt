@@ -128,3 +128,44 @@ data class SyncMetaEntity(
     @PrimaryKey @ColumnInfo(name = "key") val key: String,
     @ColumnInfo(name = "value") val value: String,
 )
+
+/** Show notes as plain text, kept so an episode opened offline still has them. */
+@Entity(
+    tableName = "show_notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["uuid"],
+            childColumns = ["episode_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ShowNotesEntity(
+    @PrimaryKey @ColumnInfo(name = "episode_uuid") val episodeUuid: String,
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+)
+
+/**
+ * When each show's cover was last checked. The images themselves are files;
+ * this only decides when to ask the server again.
+ */
+@Entity(
+    tableName = "artwork",
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["uuid"],
+            childColumns = ["podcast_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ArtworkEntity(
+    @PrimaryKey @ColumnInfo(name = "podcast_uuid") val podcastUuid: String,
+    @ColumnInfo(name = "etag") val etag: String? = null,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+    // No cover, or one that couldn't be converted: draw the placeholder until the next weekly check.
+    @ColumnInfo(name = "missing", defaultValue = "0") val missing: Boolean = false,
+)

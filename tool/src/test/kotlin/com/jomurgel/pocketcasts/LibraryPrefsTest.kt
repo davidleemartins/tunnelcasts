@@ -5,12 +5,15 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.jomurgel.pocketcasts.data.ArtworkMode
 import com.jomurgel.pocketcasts.data.BadgeMode
 import com.jomurgel.pocketcasts.data.EpisodeSort
 import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.PodcastSort
+import com.jomurgel.pocketcasts.data.PodcastsView
+import com.jomurgel.pocketcasts.data.StreamOnMetered
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -113,5 +116,61 @@ class LibraryPrefsTest {
         // e.g. a value written by a newer build after a downgrade
         store.edit { it[stringPreferencesKey("podcast_sort")] = "SHUFFLE" }
         assertEquals(PodcastOrder(), prefs.podcastOrder.first())
+    }
+
+    @Test
+    fun `artwork starts off and toggles`() = withPrefs { prefs, store ->
+        assertEquals(false, prefs.showArtwork.first())
+        prefs.toggleShowArtwork()
+        assertEquals(true, LibraryPrefs(store).showArtwork.first())
+    }
+
+    @Test
+    fun `the podcasts view is a list while artwork is off, whatever was picked`() = withPrefs { prefs, _ ->
+        assertEquals(PodcastsView.LIST, prefs.podcastsView.first())
+        prefs.toggleShowArtwork()
+        prefs.setPodcastsView(PodcastsView.LARGE_GRID)
+        assertEquals(PodcastsView.LARGE_GRID, prefs.podcastsView.first())
+        prefs.toggleShowArtwork()
+        assertEquals(PodcastsView.LIST, prefs.podcastsView.first())
+        // The pick comes back with the covers.
+        prefs.toggleShowArtwork()
+        assertEquals(PodcastsView.LARGE_GRID, prefs.podcastsView.first())
+    }
+
+    @Test
+    fun `default speed starts at 1x and persists`() = withPrefs { prefs, store ->
+        assertEquals(1.0f, prefs.defaultSpeed.first())
+        prefs.setDefaultSpeed(1.2f)
+        assertEquals(1.2f, LibraryPrefs(store).defaultSpeed.first())
+        prefs.setDefaultSpeed(1.0f)
+        assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `streaming on mobile data asks until told otherwise`() = withPrefs { prefs, store ->
+        assertEquals(StreamOnMetered.ASK, prefs.streamOnMetered.first())
+        prefs.setStreamOnMetered(StreamOnMetered.ALWAYS)
+        assertEquals(StreamOnMetered.ALWAYS, LibraryPrefs(store).streamOnMetered.first())
+    }
+
+    @Test
+    fun `each show's artwork mode starts on auto and cycles`() = withPrefs { prefs, store ->
+        assertEquals(ArtworkMode.AUTO, prefs.artworkMode("p1").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(ArtworkMode.BLACK_WHITE, LibraryPrefs(store).artworkMode("p1").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(ArtworkMode.GRAYSCALE, prefs.artworkMode("p1").first())
+        assertEquals(ArtworkMode.AUTO, prefs.artworkMode("p2").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `pruning drops artwork modes for shows no longer subscribed`() = withPrefs { prefs, store ->
+        prefs.cycleArtworkMode("kept")
+        prefs.cycleArtworkMode("gone")
+        prefs.pruneShows(keep = setOf("kept"))
+        assertEquals(setOf("artwork_mode:kept"), store.data.first().asMap().keys.map { it.name }.toSet())
     }
 }
