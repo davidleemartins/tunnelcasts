@@ -38,8 +38,13 @@ wait_boot() {
 }
 runas() { adb shell run-as "$PKG" "$@"; }
 # Write stdin to a file as the tool's own user. adb joins its arguments into one
-# command line, so the inner command is quoted as a single string here.
-runas_write() { adb exec-in "run-as $PKG sh -c 'mkdir -p $(dirname "$1") && cat > $1'"; }
+# command line, so the inner command is quoted as a single string, and the
+# content travels as base64 in it (small files only). Fails if the file isn't there after.
+runas_write() {
+  local b64; b64=$(base64 -w0)
+  adb shell "run-as $PKG sh -c 'mkdir -p $(dirname "$1") && echo $b64 | base64 -d > $1 && ls -l $1'" >/dev/null
+  runas ls "$1" >/dev/null || { echo "FAIL: could not write $1"; exit 1; }
+}
 fail() { echo "FAIL: $*"; shot failure; $UI texts || true; exit 1; }
 
 step "Image"
