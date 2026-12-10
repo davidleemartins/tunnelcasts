@@ -18,7 +18,11 @@ import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.sync.PocketCastsSyncBackend
 import com.jomurgel.pocketcasts.playback.PlaybackController
+import com.jomurgel.pocketcasts.data.ShowNotesRepository
+import com.jomurgel.pocketcasts.data.StreamOnMetered
 import com.jomurgel.pocketcasts.ui.MiniPlayerModel
+import com.jomurgel.pocketcasts.ui.PlayControl
+import com.jomurgel.pocketcasts.ui.StreamGate
 import com.thelightphone.sdk.LightWork
 import com.thelightphone.sdk.SealedLightContext
 import com.thelightphone.sdk.buildDatabase
@@ -63,6 +67,12 @@ object AppGraph {
 
     @Volatile
     private var miniPlayerModel: MiniPlayerModel? = null
+
+    @Volatile
+    private var gate: StreamGate? = null
+
+    @Volatile
+    private var notes: ShowNotesRepository? = null
 
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
@@ -160,8 +170,37 @@ object AppGraph {
                 controller = playbackController(context),
                 upNextQueue = upNextQueue(context),
                 library = libraryRepository(context),
+                gate = streamGate(context),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             ).also { miniPlayerModel = it }
+        }
+    }
+
+    fun streamGate(context: SealedLightContext): StreamGate {
+        return gate ?: synchronized(this) {
+            gate ?: StreamGate(
+                network = networkPolicy(context),
+                setting = { libraryPrefs(context).streamOnMetered.first() },
+                streamAlways = { libraryPrefs(context).setStreamOnMetered(StreamOnMetered.ALWAYS) },
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            ).also { gate = it }
+        }
+    }
+
+    /** A play control for one screen's view model, on that view model's scope. */
+    fun playControl(context: SealedLightContext, scope: CoroutineScope) = PlayControl(
+        controller = playbackController(context),
+        libraryPrefs = libraryPrefs(context),
+        gate = streamGate(context),
+        scope = scope,
+    )
+
+    fun showNotes(context: SealedLightContext): ShowNotesRepository {
+        return notes ?: synchronized(this) {
+            notes ?: ShowNotesRepository(
+                dao = db(context).showNotesDao(),
+                fetch = { uuid -> syncApi(context).showNotes(uuid) },
+            ).also { notes = it }
         }
     }
 

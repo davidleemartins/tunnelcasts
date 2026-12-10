@@ -24,9 +24,12 @@ private const val NORMAL_SPEED = 1.0f
 // Per-show keys. Only non-default values are stored, so untouched shows cost nothing.
 private const val EPISODE_SORT_PREFIX = "episode_sort:"
 private const val SHOW_ARCHIVED_PREFIX = "show_archived:"
+private const val EPISODE_FILTER_PREFIX = "episode_filter:"
 private const val ARTWORK_MODE_PREFIX = "artwork_mode:"
-private val PER_SHOW_PREFIXES = listOf(EPISODE_SORT_PREFIX, SHOW_ARCHIVED_PREFIX, ARTWORK_MODE_PREFIX)
+private val PER_SHOW_PREFIXES =
+    listOf(EPISODE_SORT_PREFIX, SHOW_ARCHIVED_PREFIX, EPISODE_FILTER_PREFIX, ARTWORK_MODE_PREFIX)
 private fun episodeSortKey(podcastUuid: String) = stringPreferencesKey(EPISODE_SORT_PREFIX + podcastUuid)
+private fun episodeFilterKey(podcastUuid: String) = stringPreferencesKey(EPISODE_FILTER_PREFIX + podcastUuid)
 private fun showArchivedKey(podcastUuid: String) = booleanPreferencesKey(SHOW_ARCHIVED_PREFIX + podcastUuid)
 private fun artworkModeKey(podcastUuid: String) = stringPreferencesKey(ARTWORK_MODE_PREFIX + podcastUuid)
 
@@ -54,6 +57,14 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
             val next = prefs.episodeView(podcastUuid).sort.next()
             val key = episodeSortKey(podcastUuid)
             if (next == EpisodeSort.DEFAULT) prefs.remove(key) else prefs[key] = next.name
+        }
+    }
+
+    suspend fun cycleEpisodeFilter(podcastUuid: String) {
+        dataStore.edit { prefs ->
+            val next = prefs.episodeView(podcastUuid).filter.next()
+            val key = episodeFilterKey(podcastUuid)
+            if (next == EpisodeFilter.ALL) prefs.remove(key) else prefs[key] = next.name
         }
     }
 
@@ -180,6 +191,7 @@ private fun Preferences.badgeMode(): BadgeMode =
 private fun Preferences.episodeView(podcastUuid: String) = EpisodeView(
     sort = EpisodeSort.entries.firstOrNull { it.name == this[episodeSortKey(podcastUuid)] } ?: EpisodeSort.DEFAULT,
     showArchived = this[showArchivedKey(podcastUuid)] ?: false,
+    filter = EpisodeFilter.entries.firstOrNull { it.name == this[episodeFilterKey(podcastUuid)] } ?: EpisodeFilter.ALL,
 )
 
 private fun Preferences.artworkMode(podcastUuid: String): ArtworkMode =

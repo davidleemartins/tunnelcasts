@@ -149,7 +149,7 @@ class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Podca
             SlowList(state = viewModel.listState, typicalRowPx = 176, modifier = Modifier.weight(1f)) {
                 items(podcasts, key = { it.uuid }) { podcast ->
                     PodcastRow(podcast, badges[podcast.uuid]) {
-                        navigateTo(screenFactory = { EpisodeListScreen(it, podcast.uuid, podcast.title) })
+                        navigateTo(screenFactory = { ShowScreen(it, podcast.uuid) })
                     }
                 }
             }

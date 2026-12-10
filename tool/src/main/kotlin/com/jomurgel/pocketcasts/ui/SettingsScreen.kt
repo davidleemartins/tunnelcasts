@@ -40,18 +40,15 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** The two settings that destroy something take a second tap within a few seconds. */
-enum class Confirming { NONE, CLEAR_DOWNLOADS, SIGN_OUT }
+enum class Confirming { CLEAR_DOWNLOADS, SIGN_OUT }
 
 class SettingsViewModel(
     private val authRepository: AuthRepository,
@@ -98,33 +95,17 @@ class SettingsViewModel(
         viewModelScope.launch { libraryRepository.refresh() }
     }
 
-    private val _confirming = MutableStateFlow(Confirming.NONE)
-    val confirming = _confirming.asStateFlow()
-    private var disarm: Job? = null
+    private val confirm = TwoTap<Confirming>(viewModelScope)
+    val confirming = confirm.armed
 
-    /** The first tap arms [action]; a second one within a few seconds runs it. */
-    private fun confirmThen(action: Confirming, run: () -> Unit) {
-        disarm?.cancel()
-        if (_confirming.value == action) {
-            _confirming.value = Confirming.NONE
-            run()
-        } else {
-            _confirming.value = action
-            disarm = viewModelScope.launch {
-                delay(CONFIRM_MS)
-                _confirming.value = Confirming.NONE
-            }
-        }
-    }
-
-    fun tapClearDownloads() = confirmThen(Confirming.CLEAR_DOWNLOADS) {
+    fun tapClearDownloads() = confirm.tap(Confirming.CLEAR_DOWNLOADS) {
         viewModelScope.launch { downloadManager.clearAll() }
     }
 
     private val _signOut = MutableStateFlow(SignOutState.IDLE)
     val signOut = _signOut.asStateFlow()
 
-    fun tapSignOut() = confirmThen(Confirming.SIGN_OUT) {
+    fun tapSignOut() = confirm.tap(Confirming.SIGN_OUT) {
         if (_signOut.value == SignOutState.IDLE) {
             _signOut.value = SignOutState.RUNNING
             viewModelScope.launch {
@@ -250,5 +231,3 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Setti
         }
     }
 }
-
-private const val CONFIRM_MS = 3_000L

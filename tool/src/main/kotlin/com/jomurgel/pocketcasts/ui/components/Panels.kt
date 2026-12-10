@@ -125,3 +125,33 @@ fun ChoiceRow(
         if (selected) SlowIcon(SlowIcons.CHECK, 64, contentDescription = "Selected")
     }
 }
+
+/** Asked before an episode streams over mobile data. */
+@Composable
+fun StreamPrompt(onStream: () -> Unit, onStreamAlways: () -> Unit, onCancel: () -> Unit) {
+    FullScreenPanel(title = "Mobile data", onClose = onCancel) {
+        SlowText(
+            text = "You're on mobile data. Stream this episode?",
+            style = SlowStyle.TITLE,
+            modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 16.lp3Dp(), bottom = 32.lp3Dp()),
+        )
+        MenuRow("Stream", onStream)
+        MenuRow("Stream and don't ask again", onStreamAlways)
+        MenuRow("Cancel", onCancel)
+    }
+}
+
+/** One action in a panel, in the big menu type. [enabled] false greys it out. */
+@Composable
+fun MenuRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(144.lp3Dp())
+            .lightClickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(start = 40.lp3Dp(), end = 80.lp3Dp()),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SlowText(label, SlowStyle.MENU, secondary = !enabled, maxLines = 1)
+    }
+}

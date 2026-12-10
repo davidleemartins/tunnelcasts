@@ -41,6 +41,8 @@ class FakeSyncMetaDao : SyncMetaDao {
 }
 
 private class FakeQueueBackend : SyncBackend {
+    override suspend fun unsubscribe(podcastUuid: String) = Unit
+
     var lastWatermark: Long? = null
     var lastChanges: List<RemoteQueueChange> = emptyList()
     var response: RemoteQueueResult = RemoteQueueResult(0, null)

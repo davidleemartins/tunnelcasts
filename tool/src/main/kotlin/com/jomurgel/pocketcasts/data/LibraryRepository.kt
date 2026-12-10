@@ -44,6 +44,8 @@ class LibraryRepository(
     private val now: () -> Long = { System.currentTimeMillis() },
     /** Drops per-show display choices for shows that left the subscription list. */
     private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
+    /** Cleans up what a show keeps outside the database once it's gone. */
+    private val onShowRemoved: suspend (podcastUuid: String) -> Unit = {},
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
@@ -133,6 +135,7 @@ class LibraryRepository(
         val removedUuids = podcastDao.allUuids().filterNot { it in keepUuids }
         removedUuids.forEach { uuid ->
             episodeDao.downloadedFilePaths(uuid).forEach { path -> File(path).delete() }
+            onShowRemoved(uuid)
         }
         // Files and rows go together. An empty list is a real "no
         // subscriptions": a malformed response fails to parse instead.
@@ -250,6 +253,24 @@ class LibraryRepository(
             ),
         )
         episodeDao.upsertCatalog(episodes.map { it.toEntity() })
+    }
+
+    /**
+     * Leaves the show on the account first. Only once the server agrees do its
+     * episodes, downloads, notes and per-show choices go from the phone, so a
+     * failure changes nothing. Up Next is left as the server has it.
+     */
+    suspend fun unsubscribe(podcastUuid: String): Boolean {
+        try {
+            backend.unsubscribe(podcastUuid)
+        } catch (_: SyncException) {
+            return false
+        }
+        episodeDao.downloadedFilePaths(podcastUuid).forEach { path -> File(path).delete() }
+        podcastDao.delete(podcastUuid)
+        onShowRemoved(podcastUuid)
+        pruneShowPrefs(podcastDao.allUuids().toSet())
+        return true
     }
 
     fun clearRefreshError() {

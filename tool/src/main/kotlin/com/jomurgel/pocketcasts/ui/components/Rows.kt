@@ -213,3 +213,32 @@ fun ActionButton(
         SlowText(label, SlowStyle.BUTTON, color = ink, maxLines = 1)
     }
 }
+
+/** The 144 px rounded button, like SIGN IN. [filled] is the one to press, or one that's busy. */
+@Composable
+fun PillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    filled: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val colors = LightThemeTokens.colors
+    val shape = RoundedCornerShape(72.lp3Dp())
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(144.lp3Dp())
+            .background(if (filled) colors.content else colors.background, shape)
+            .border(6.lp3Dp(), colors.content, shape)
+            .lightClickable(role = Role.Button, enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        SlowText(
+            text = label,
+            style = SlowStyle.PILL,
+            color = if (filled) colors.background else colors.content,
+            maxLines = 1,
+        )
+    }
+}

@@ -42,6 +42,14 @@ private class FakeBackend(
     var changesError: SyncException? = null,
 ) : SyncBackend {
 
+    val unsubscribed = mutableListOf<String>()
+    var unsubscribeError: SyncException? = null
+
+    override suspend fun unsubscribe(podcastUuid: String) {
+        unsubscribeError?.let { throw it }
+        unsubscribed += podcastUuid
+    }
+
     val episodeRequests = mutableListOf<String>()
     val newEpisodeRequests = mutableListOf<Map<String, String>>()
     val changeRequests = mutableListOf<Long>()
@@ -582,5 +590,52 @@ class LibraryRepositoryTest {
         assertEquals("Renamed", p1.title)
         assertEquals("New Author", p1.author)
         assertEquals(77, p1.dateAdded)
+    }
+
+    @Test
+    fun `unsubscribing removes the show and its downloads once the server agrees`() = runTest {
+        val download = java.io.File.createTempFile("episode", ".mp3")
+        podcastDao.upsertAll(listOf(PodcastEntity("p1", "Show One", updatedAt = 1), PodcastEntity("p2", "Show Two", updatedAt = 1)))
+        episodeDao.insertIgnore(
+            listOf(
+                EpisodeEntity("e1", "p1", "One", 1, audioUrl = "u", filePath = download.path),
+                EpisodeEntity("e2", "p2", "Two", 1, audioUrl = "u"),
+            ),
+        )
+        val pruned = mutableListOf<Set<String>>()
+        val removed = mutableListOf<String>()
+        val backend = FakeBackend()
+        val repository = LibraryRepository(
+            backend, podcastDao, episodeDao, syncMeta,
+            pruneShowPrefs = { pruned += it },
+            onShowRemoved = { removed += it },
+        )
+
+        assertTrue(repository.unsubscribe("p1"))
+
+        assertEquals(listOf("p1"), backend.unsubscribed)
+        assertEquals(listOf("p2"), podcastDao.allUuids())
+        assertEquals(listOf("e2"), episodeDao.store.value.keys.toList())
+        assertFalse(download.exists())
+        assertEquals(listOf(setOf("p2")), pruned)
+        assertEquals(listOf("p1"), removed)
+    }
+
+    @Test
+    fun `a failed unsubscribe leaves everything on the phone`() = runTest {
+        val download = java.io.File.createTempFile("episode", ".mp3")
+        podcastDao.upsertAll(listOf(PodcastEntity("p1", "Show One", updatedAt = 1)))
+        episodeDao.insertIgnore(listOf(EpisodeEntity("e1", "p1", "One", 1, audioUrl = "u", filePath = download.path)))
+        val backend = FakeBackend().apply { unsubscribeError = SyncException.Network(java.io.IOException("offline")) }
+        var pruned = false
+        val repository = LibraryRepository(backend, podcastDao, episodeDao, syncMeta, pruneShowPrefs = { pruned = true })
+
+        assertFalse(repository.unsubscribe("p1"))
+
+        assertEquals(listOf("p1"), podcastDao.allUuids())
+        assertEquals(listOf("e1"), episodeDao.store.value.keys.toList())
+        assertTrue(download.exists())
+        assertFalse(pruned)
+        download.delete()
     }
 }

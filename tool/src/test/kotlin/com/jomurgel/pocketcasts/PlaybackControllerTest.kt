@@ -109,6 +109,8 @@ private fun queueItem(uuid: String) = QueueItem(uuid, "p1", "Episode $uuid", "ht
 private fun FakePlayerHandle.titles() = queue.map { it.metadata?.title }
 
 private class NoopQueueBackend : SyncBackend {
+    override suspend fun unsubscribe(podcastUuid: String) = Unit
+
     override suspend fun fetchSubscriptions(): List<RemotePodcast> = emptyList()
     override suspend fun fetchEpisodes(podcastUuid: String): List<RemoteEpisode> = emptyList()
     override suspend fun fetchInProgress(): List<RemoteEpisodeState> = emptyList()
@@ -648,6 +650,29 @@ class PlaybackControllerTest {
         assertFalse(handle.isPlaying.value)
         assertEquals(emptyList(), queue.queue.value)
         assertEquals(PlayStatus.COMPLETE, pendingDao.rows["e1"]?.status)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `mark all played finishes every one, moves the player on, and empties them from Up Next`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode(), episode(uuid = "e2"), episode(uuid = "e3"), episode(uuid = "other")))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        queue.playLast(queueItem("e2"))
+        queue.playLast(queueItem("other"))
+        advanceTimeBy(QUEUE_SETTLE_MS + 1)
+        runCurrent()
+
+        controller.markAllPlayed(listOf(episode(), episode(uuid = "e2"), episode(uuid = "e3")))
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS * 2)
+        runCurrent()
+
+        assertEquals("other", controller.nowPlaying.value?.episodeUuid)
+        assertEquals(listOf("other"), queue.queue.value.map { it.episodeUuid })
+        listOf("e1", "e2", "e3").forEach { assertEquals(PlayStatus.COMPLETE, pendingDao.rows[it]?.status, it) }
+        assertEquals(null, pendingDao.rows["other"]?.status?.takeIf { it == PlayStatus.COMPLETE })
         controller.shutdownForTest()
     }
 

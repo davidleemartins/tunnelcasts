@@ -205,6 +205,22 @@ class PlaybackController(
         scope.launch { upNextQueue.sync() }
     }
 
+    /**
+     * Every one of [episodes] played, as Show settings' "mark all played" does.
+     * The one playing, if it's among them, moves on as [markPlayed] would; the
+     * rest leave Up Next and are recorded together, with one queue sync after.
+     */
+    suspend fun markAllPlayed(episodes: List<EpisodeEntity>) {
+        val playingUuid = _nowPlaying.value?.episodeUuid
+        val rest = episodes.filter { it.uuid != playingUuid }
+        // The others leave the queue first, so the player can't move on to one of them.
+        rest.forEach { upNextQueue.remove(it.uuid) }
+        progressRepository.recordAllCompleted(rest)
+        // markPlayed syncs the queue itself.
+        val playing = episodes.firstOrNull { it.uuid == playingUuid }
+        if (playing != null) markPlayed(playing) else scope.launch { upNextQueue.sync() }
+    }
+
     /** Back to the start and not started. If it's the one playing, it pauses there. */
     suspend fun markUnplayed(episode: EpisodeEntity) {
         playerMutex.withLock {

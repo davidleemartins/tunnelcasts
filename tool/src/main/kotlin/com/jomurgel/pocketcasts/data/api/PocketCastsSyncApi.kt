@@ -97,6 +97,19 @@ class PocketCastsSyncApi(
         authorizedPostNoContent("$apiBase/sync/update_episode", update)
     }
 
+    /** Takes the show off the account. Its episodes' state on the server is left alone. */
+    internal suspend fun unsubscribe(podcastUuid: String) {
+        authorizedPostNoContent("$apiBase/user/podcast/unsubscribe", PodcastUuidRequestDto(podcastUuid))
+    }
+
+    /** One episode's show notes as HTML, or null when it has none. Needs no account. */
+    internal suspend fun showNotes(episodeUuid: String): String? {
+        val response = guard { client.get("$cacheBase/mobile/episode/show_notes/$episodeUuid") }
+        if (response.status == HttpStatusCode.NotFound) return null
+        if (!response.status.isSuccess()) throw SyncException.Server(response.status.value)
+        return response.parse<ShowNotesResponseDto>().showNotes
+    }
+
     internal suspend fun podcastCatalog(podcastUuid: String): CachePodcastResponseDto {
         val response = guard { client.get("$cacheBase/mobile/podcast/full/$podcastUuid") }
         if (!response.status.isSuccess()) {

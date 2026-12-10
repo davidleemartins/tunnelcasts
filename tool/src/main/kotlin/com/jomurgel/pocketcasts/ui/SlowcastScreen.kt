@@ -15,6 +15,7 @@ import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.playback.detachedSpeechHandle
 import com.jomurgel.pocketcasts.ui.components.MiniPlayer
+import com.jomurgel.pocketcasts.ui.components.StreamPrompt
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -37,6 +38,14 @@ abstract class SlowcastScreen<VM : LightViewModel<Unit>>(sealedActivity: SealedL
 
     protected fun openPlayer() {
         navigateTo(screenFactory = { PlayerScreen(it) })
+    }
+
+    private val gate by lazy { AppGraph.streamGate(lightContext) }
+
+    // The streaming prompt sits over whatever screen asked; back closes it first.
+    override fun goBack(result: Unit?) {
+        if (gate.cancel()) return
+        super.goBack(result)
     }
 
     /**
@@ -66,7 +75,20 @@ abstract class SlowcastScreen<VM : LightViewModel<Unit>>(sealedActivity: SealedL
                     if (showMiniPlayer) MiniPlayerBar()
                 }
                 overlay()
+                StreamPromptLayer()
             }
+        }
+    }
+
+    @Composable
+    private fun StreamPromptLayer() {
+        val asking by gate.asking.collectAsState()
+        if (asking) {
+            StreamPrompt(
+                onStream = { gate.stream(dontAskAgain = false) },
+                onStreamAlways = { gate.stream(dontAskAgain = true) },
+                onCancel = { gate.cancel() },
+            )
         }
     }
 

@@ -1,7 +1,6 @@
 package com.jomurgel.pocketcasts.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -25,6 +23,7 @@ import com.jomurgel.pocketcasts.TOOL_NAME
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.SignInResult
 import com.jomurgel.pocketcasts.data.api.AuthError
+import com.jomurgel.pocketcasts.ui.components.PillButton
 import com.jomurgel.pocketcasts.ui.components.SlowLogo
 import com.jomurgel.pocketcasts.ui.components.TopBar
 import com.jomurgel.pocketcasts.ui.theme.SlowStyle
@@ -219,23 +218,11 @@ private fun Field(
 
 @Composable
 private fun SignInButton(busy: Boolean, onClick: () -> Unit) {
-    val colors = LightThemeTokens.colors
-    val shape = RoundedCornerShape(72.lp3Dp())
-    Box(
-        modifier = Modifier
-            .padding(top = 48.lp3Dp())
-            .fillMaxWidth()
-            .height(144.lp3Dp())
-            .background(if (busy) colors.content else colors.background, shape)
-            .border(6.lp3Dp(), colors.content, shape)
-            .lightClickable(role = Role.Button, enabled = !busy, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        SlowText(
-            text = if (busy) "SIGNING IN…" else "SIGN IN",
-            style = SlowStyle.PILL,
-            color = if (busy) colors.background else colors.content,
-            maxLines = 1,
-        )
-    }
+    PillButton(
+        label = if (busy) "SIGNING IN…" else "SIGN IN",
+        onClick = onClick,
+        filled = busy,
+        enabled = !busy,
+        modifier = Modifier.padding(top = 48.lp3Dp()),
+    )
 }

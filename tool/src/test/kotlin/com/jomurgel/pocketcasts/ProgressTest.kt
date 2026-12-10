@@ -103,4 +103,23 @@ class ProgressRepositoryTest {
         repo().record("e1", "p1", 1790, 1800)
         assertEquals(PlayStatus.COMPLETE, episodeDao.get("e1")?.playStatus)
     }
+
+    @Test
+    fun `recording several finished at once schedules one push`() = runTest {
+        listOf("e1", "e2").forEach { seedEpisode(it) }
+        val episodes = listOf("e1", "e2").map { episodeDao.get(it)!!.copy(durationSec = 1800) }
+
+        repo().recordAllCompleted(episodes)
+
+        assertEquals(1, pushes)
+        assertEquals(listOf(PlayStatus.COMPLETE, PlayStatus.COMPLETE), listOf("e1", "e2").map { pendingDao.rows[it]?.status })
+        assertEquals(1800L, pendingDao.rows["e1"]?.positionSec)
+        assertEquals(PlayStatus.COMPLETE, episodeDao.get("e2")?.playStatus)
+    }
+
+    @Test
+    fun `recording none finished schedules nothing`() = runTest {
+        repo().recordAllCompleted(emptyList())
+        assertEquals(0, pushes)
+    }
 }

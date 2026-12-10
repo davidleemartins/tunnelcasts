@@ -9,6 +9,16 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class EmptyRequestDto
 
 @Serializable
+internal data class PodcastUuidRequestDto(
+    @SerialName("uuid") val uuid: String,
+)
+
+@Serializable
+internal data class ShowNotesResponseDto(
+    @SerialName("show_notes") val showNotes: String? = null,
+)
+
+@Serializable
 internal data class PodcastListRequestDto(
     @SerialName("v") val v: String = "1",
 )

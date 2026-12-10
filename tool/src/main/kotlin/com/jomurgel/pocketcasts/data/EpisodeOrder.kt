@@ -17,8 +17,19 @@ enum class EpisodeSort(val label: String) {
     }
 }
 
+/** Which of a show's episodes are listed, by play state. */
+enum class EpisodeFilter(val label: String) {
+    ALL("ALL"),
+    UNPLAYED("UNPLAYED"),
+    IN_PROGRESS("IN PROGRESS"),
+    ;
+
+    fun next(): EpisodeFilter = entries[(ordinal + 1) % entries.size]
+}
+
 /** How one show's episode list is laid out on this phone. */
 data class EpisodeView(
     val sort: EpisodeSort = EpisodeSort.DEFAULT,
     val showArchived: Boolean = false,
+    val filter: EpisodeFilter = EpisodeFilter.ALL,
 )

@@ -76,6 +76,9 @@ fun syncedLabel(refreshedAt: Long?, now: Long): String? {
 fun formatSpeed(speed: Float): String =
     if (speed == speed.toLong().toFloat()) "${speed.toLong()}×" else "$speed×"
 
+/** "Dec 8". */
+internal fun shortDate(epochMs: Long): String = SimpleDateFormat("MMM d", Locale.US).format(Date(epochMs))
+
 internal fun formatDuration(totalSec: Long): String {
     val hours = totalSec / 3600
     val minutes = (totalSec % 3600) / 60

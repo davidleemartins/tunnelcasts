@@ -11,14 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
-import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
-import com.jomurgel.pocketcasts.data.db.DownloadState
+import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
-import com.jomurgel.pocketcasts.playback.PlayNowResult
-import com.jomurgel.pocketcasts.playback.PlaybackController
-import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.EpisodeRow
 import com.jomurgel.pocketcasts.ui.components.SlowIcons
@@ -29,20 +25,11 @@ import com.jomurgel.pocketcasts.ui.theme.SlowText
 import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -67,9 +54,8 @@ data class CollectionUi(val summary: String = "", val rows: List<CollectionRow> 
 class EpisodeCollectionViewModel(
     private val collection: EpisodeCollection,
     private val library: LibraryRepository,
-    private val libraryPrefs: LibraryPrefs,
     private val downloadManager: DownloadManager,
-    private val controller: PlaybackController,
+    playControl: (CoroutineScope) -> PlayControl,
 ) : LightViewModel<Unit>() {
 
     /** Held here so coming back from an episode returns to the same spot. */
@@ -117,46 +103,16 @@ class EpisodeCollectionViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.Lazily, CollectionUi())
 
-    /** The episode whose row shows a pause button. */
-    val playingUuid: StateFlow<String?> = combine(controller.nowPlaying, controller.isPlaying) { playing, isPlaying ->
-        playing?.episodeUuid?.takeIf { isPlaying }
-    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val play = playControl(viewModelScope)
 
-    private val _openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-
-    /** Fires when a row's play button started an episode and the player should open. */
-    val openPlayer = _openPlayer.asSharedFlow()
-
-    /** The row's button: pause or resume the episode playing, or start this one. */
-    fun play(episode: EpisodeEntity, show: String, newHandle: () -> PlayerHandle) {
-        if (controller.nowPlaying.value?.episodeUuid == episode.uuid) {
-            controller.togglePlayPause()
-            return
-        }
-        viewModelScope.launch {
-            val result = controller.playNow(episode, show, newHandle)
-            if (result is PlayNowResult.Started && libraryPrefs.autoShowPlayer.first()) _openPlayer.emit(Unit)
-        }
-    }
-
-    private val _clearArmed = MutableStateFlow(false)
+    private val confirm = TwoTap<Unit>(viewModelScope)
 
     /** True for a few seconds after the first tap on CLEAR; a second tap clears. */
-    val clearArmed = _clearArmed.asStateFlow()
-    private var disarmClear: Job? = null
+    val clearArmed: StateFlow<Boolean> = confirm.armed.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    fun tapClear() {
-        disarmClear?.cancel()
-        if (_clearArmed.value) {
-            _clearArmed.value = false
-            viewModelScope.launch { downloadManager.clearAll() }
-        } else {
-            _clearArmed.value = true
-            disarmClear = viewModelScope.launch {
-                delay(CLEAR_CONFIRM_MS)
-                _clearArmed.value = false
-            }
-        }
+    fun tapClear() = confirm.tap(Unit) {
+        viewModelScope.launch { downloadManager.clearAll() }
     }
 }
 
@@ -171,18 +127,17 @@ class EpisodeCollectionScreen(
     override fun createViewModel() = EpisodeCollectionViewModel(
         collection = collection,
         library = AppGraph.libraryRepository(lightContext),
-        libraryPrefs = AppGraph.libraryPrefs(lightContext),
         downloadManager = AppGraph.downloadManager(lightContext),
-        controller = AppGraph.playbackController(lightContext),
+        playControl = { AppGraph.playControl(lightContext, it) },
     )
 
     @Composable
     override fun Content() {
         val ui by viewModel.ui.collectAsState()
-        val playingUuid by viewModel.playingUuid.collectAsState()
+        val playingUuid by viewModel.play.playingUuid.collectAsState()
         val clearArmed by viewModel.clearArmed.collectAsState()
 
-        LaunchedEffect(Unit) { viewModel.openPlayer.collect { openPlayer() } }
+        LaunchedEffect(Unit) { viewModel.play.openPlayer.collect { openPlayer() } }
 
         Frame(
             topBar = {
@@ -209,10 +164,9 @@ class EpisodeCollectionScreen(
                     EpisodeRow(
                         topLine = row.show,
                         title = row.episode.title,
-                        onOpen = { navigateTo(screenFactory = { EpisodeActionsScreen(it, row.episode.uuid) }) },
-                        onPlay = { viewModel.play(row.episode, row.show, ::newPlayerHandle) },
-                        downloaded = collection != EpisodeCollection.DOWNLOADS &&
-                            row.episode.downloadState == DownloadState.DONE,
+                        onOpen = { navigateTo(screenFactory = { EpisodeScreen(it, row.episode.uuid) }) },
+                        onPlay = { viewModel.play.play(row.episode, row.show, ::newPlayerHandle) },
+                        downloaded = collection != EpisodeCollection.DOWNLOADS && row.episode.isDownloaded,
                         played = row.episode.playStatus == PlayStatus.COMPLETE,
                         playing = row.episode.uuid == playingUuid,
                         progress = row.progress,
@@ -224,7 +178,3 @@ class EpisodeCollectionScreen(
         }
     }
 }
-
-private fun shortDate(epochMs: Long): String = SimpleDateFormat("MMM d", Locale.US).format(Date(epochMs))
-
-private const val CLEAR_CONFIRM_MS = 3_000L

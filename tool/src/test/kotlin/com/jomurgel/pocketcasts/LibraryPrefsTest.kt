@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.jomurgel.pocketcasts.data.ArtworkMode
 import com.jomurgel.pocketcasts.data.BadgeMode
+import com.jomurgel.pocketcasts.data.EpisodeFilter
 import com.jomurgel.pocketcasts.data.EpisodeSort
 import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.LibraryPrefs
@@ -99,6 +100,7 @@ class LibraryPrefsTest {
         prefs.toggleShowArchived("p1")
         prefs.toggleShowArchived("p1")
         repeat(EpisodeSort.entries.size) { prefs.cycleEpisodeSort("p1") }
+        repeat(EpisodeFilter.entries.size) { prefs.cycleEpisodeFilter("p1") }
         assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.filter { "p1" in it }.toSet())
     }
 
@@ -107,12 +109,21 @@ class LibraryPrefsTest {
         prefs.toggleShowArchived("kept")
         prefs.cycleEpisodeSort("gone")
         prefs.toggleShowArchived("gone")
+        prefs.cycleEpisodeFilter("gone")
         prefs.setPodcastSort(PodcastSort.RELEASED)
 
         prefs.pruneShows(keep = setOf("kept"))
 
         val keys = store.data.first().asMap().keys.map { it.name }.toSet()
         assertEquals(setOf("show_archived:kept", "podcast_sort"), keys)
+    }
+
+    @Test
+    fun `a show's filter is kept per show`() = withPrefs { prefs, store ->
+        assertEquals(EpisodeFilter.ALL, prefs.episodeView("p1").first().filter)
+        prefs.cycleEpisodeFilter("p1")
+        assertEquals(EpisodeFilter.UNPLAYED, LibraryPrefs(store).episodeView("p1").first().filter)
+        assertEquals(EpisodeFilter.ALL, prefs.episodeView("p2").first().filter)
     }
 
     @Test

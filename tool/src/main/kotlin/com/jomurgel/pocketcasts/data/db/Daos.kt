@@ -76,6 +76,10 @@ interface PodcastDao {
 
     @Query("SELECT uuid FROM podcasts")
     suspend fun allUuids(): List<String>
+
+    /** Its episodes, show notes and cover record go with it (foreign key cascades). */
+    @Query("DELETE FROM podcasts WHERE uuid = :uuid")
+    suspend fun delete(uuid: String)
 }
 
 @Dao
@@ -265,6 +269,17 @@ interface PendingProgressDao {
     /** Delete only if the row hasn't been replaced by a newer update since. */
     @Query("DELETE FROM pending_progress WHERE episode_uuid = :episodeUuid AND queued_at = :queuedAt")
     suspend fun delete(episodeUuid: String, queuedAt: Long)
+}
+
+@Dao
+interface ShowNotesDao {
+
+    @Query("SELECT * FROM show_notes WHERE episode_uuid = :episodeUuid")
+    suspend fun get(episodeUuid: String): ShowNotesEntity?
+
+    // Nothing references show_notes, so a replace here can't cascade anywhere.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ShowNotesEntity)
 }
 
 @Dao

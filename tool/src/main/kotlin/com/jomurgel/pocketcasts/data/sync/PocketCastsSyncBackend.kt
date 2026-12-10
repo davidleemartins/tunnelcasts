@@ -160,6 +160,8 @@ class PocketCastsSyncBackend(
         )
     }
 
+    override suspend fun unsubscribe(podcastUuid: String) = api.unsubscribe(podcastUuid)
+
     override suspend fun fetchInProgress(): List<RemoteEpisodeState> =
         api.inProgress().episodes.mapNotNull { state ->
             val podcastUuid = state.podcastUuid ?: return@mapNotNull null

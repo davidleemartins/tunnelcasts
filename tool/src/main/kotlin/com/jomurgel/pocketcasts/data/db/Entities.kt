@@ -68,6 +68,10 @@ data class EpisodeEntity(
     @ColumnInfo(name = "file_path") val filePath: String? = null,
 )
 
+/** On the phone, so it plays without the network. */
+val EpisodeEntity.isDownloaded: Boolean
+    get() = downloadState == DownloadState.DONE && filePath != null
+
 /** Outbox for progress pushes; PK-upsert keeps only the newest per episode. */
 @Entity(tableName = "pending_progress")
 data class PendingProgressEntity(

@@ -4,6 +4,7 @@ import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
@@ -74,9 +75,14 @@ internal fun miniPlayerUi(
 class MiniPlayerModel(
     private val controller: PlaybackController,
     upNextQueue: UpNextQueue,
-    library: LibraryRepository,
+    private val library: LibraryRepository,
+    private val gate: StreamGate,
     private val scope: CoroutineScope,
 ) {
+    private val queue = upNextQueue.queue
+
+    private fun upNextHead(): String? = queue.value.firstOrNull()?.episodeUuid
+
     private val head = upNextQueue.queue.map { it.firstOrNull() }.distinctUntilChanged()
 
     private val headEpisode = combine(controller.nowPlaying, head) { playing, first ->
@@ -122,10 +128,18 @@ class MiniPlayerModel(
             } catch (_: Exception) {
                 false
             }
-            when {
-                !attached -> onUnavailable()
-                controller.nowPlaying.value == null -> controller.playFromQueue()
-                else -> controller.togglePlayPause()
+            if (!attached) {
+                onUnavailable()
+                return@launch
+            }
+            if (controller.isPlaying.value) {
+                controller.togglePlayPause()
+                return@launch
+            }
+            val uuid = controller.nowPlaying.value?.episodeUuid ?: upNextHead()
+            val downloaded = uuid?.let { library.episode(it) }?.isDownloaded ?: false
+            gate.guard(downloaded) {
+                if (controller.nowPlaying.value == null) controller.playFromQueue() else controller.togglePlayPause()
             }
         }
     }

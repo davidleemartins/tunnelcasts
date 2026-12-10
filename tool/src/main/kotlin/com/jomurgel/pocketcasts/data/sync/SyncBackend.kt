@@ -31,6 +31,9 @@ interface SyncBackend {
 
     /** Episode state changed on the account since [sinceMs], and the watermark to ask from next time. */
     suspend fun fetchEpisodeChanges(sinceMs: Long): RemoteEpisodeChanges
+
+    /** Take a show off the account; throws SyncException unless the service confirms it. */
+    suspend fun unsubscribe(podcastUuid: String)
 }
 
 data class RemoteNewEpisodes(

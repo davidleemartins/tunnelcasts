@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts.data
 import com.jomurgel.pocketcasts.data.api.EpisodeSyncRequestDto
 import com.jomurgel.pocketcasts.data.api.PocketCastsSyncApi
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
+import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PendingProgressDao
 import com.jomurgel.pocketcasts.data.db.PendingProgressEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
@@ -43,6 +44,15 @@ class ProgressRepository(
         write(episodeUuid, podcastUuid, durationSec, durationSec, PlayStatus.COMPLETE)
     }
 
+    /** Several finished at once, as "mark all played" does. One push job covers them all. */
+    suspend fun recordAllCompleted(episodes: List<EpisodeEntity>) {
+        if (episodes.isEmpty()) return
+        episodes.forEach {
+            write(it.uuid, it.podcastUuid, it.durationSec, it.durationSec, PlayStatus.COMPLETE, schedule = false)
+        }
+        schedulePush()
+    }
+
     /** Back to the start and not started, as if it had never been played. */
     suspend fun recordUnplayed(episodeUuid: String, podcastUuid: String, durationSec: Long) {
         write(episodeUuid, podcastUuid, 0, durationSec, PlayStatus.UNPLAYED)
@@ -54,6 +64,7 @@ class ProgressRepository(
         positionSec: Long,
         durationSec: Long,
         status: Int,
+        schedule: Boolean = true,
     ) {
         val timestamp = now()
         episodeDao.updateLocalProgress(episodeUuid, positionSec, status, timestamp)
@@ -67,7 +78,7 @@ class ProgressRepository(
                 queuedAt = timestamp,
             ),
         )
-        schedulePush()
+        if (schedule) schedulePush()
     }
 
     sealed interface DrainResult {

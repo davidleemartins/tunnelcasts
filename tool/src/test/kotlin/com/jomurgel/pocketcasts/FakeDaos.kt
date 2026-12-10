@@ -75,6 +75,12 @@ class FakePodcastDao : PodcastDao {
     }
 
     override suspend fun allUuids(): List<String> = store.value.keys.toList()
+
+    override suspend fun delete(uuid: String) {
+        store.value = store.value - uuid
+        // The real table cascades to the show's episodes.
+        episodes?.let { dao -> dao.store.value = dao.store.value.filterValues { it.podcastUuid != uuid } }
+    }
 }
 
 class FakeEpisodeDao : EpisodeDao {
