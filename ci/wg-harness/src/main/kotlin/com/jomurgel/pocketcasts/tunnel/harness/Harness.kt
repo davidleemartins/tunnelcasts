@@ -5,6 +5,8 @@ import com.jomurgel.pocketcasts.tunnel.Tunnel
 import com.jomurgel.pocketcasts.tunnel.TunnelDownloadException
 import com.jomurgel.pocketcasts.tunnel.TunnelDownloader
 import com.jomurgel.pocketcasts.tunnel.WgConfigParser
+import com.jomurgel.pocketcasts.tunnel.WgCrypto
+import com.jomurgel.pocketcasts.tunnel.WgPacketCipher
 import com.jomurgel.pocketcasts.tunnel.WgTunnel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,11 @@ import kotlin.system.exitProcess
  *       With the setting on it must download through the tunnel, or, with
  *       --expect-fail, fail with a message containing TEXT and write nothing.
  *       With it off it must leave the download alone. "none" means no config.
+ *
+ *   crypto [--seconds N]
+ *       Measures how fast this machine encrypts and decrypts full-size tunnel
+ *       packets with a throwaway key, the way the tunnel does it, and the
+ *       older one-shot way (a new cipher per packet) for comparison.
  */
 fun main(args: Array<String>) {
     val opts = args.drop(1).chunked(2).associate { it[0].removePrefix("--") to it.getOrElse(1) { "" } }
@@ -49,12 +56,52 @@ fun main(args: Array<String>) {
         "probe" -> probe(opts)
         "cancel" -> cancel(opts)
         "route" -> route(opts)
+        "crypto" -> crypto(opts)
         else -> {
-            System.err.println("usage: ping|fetch|probe|cancel|route (see Harness.kt)")
+            System.err.println("usage: ping|fetch|probe|cancel|route|crypto (see Harness.kt)")
             2
         }
     }
     exitProcess(code)
+}
+
+private fun crypto(opts: Map<String, String>): Int {
+    val seconds = opts["seconds"]?.toDouble() ?: 3.0
+    val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+    val packet = ByteArray(1420) { it.toByte() } // a full-size packet at our MTU
+    val sealer = WgPacketCipher(key, encrypt = true)
+    val opener = WgPacketCipher(key, encrypt = false)
+    val sealed = ByteArray(packet.size + 16)
+    sealer.seal(0, packet, 0, packet.size, 0, sealed, 0)
+
+    // Runs [op] for the time given (after a warm-up for the JIT) and returns Mbit/s of packet data.
+    fun rate(op: (Long) -> Unit): Double {
+        var counter = 1L
+        val warmUntil = System.nanoTime() + 1_000_000_000L
+        while (System.nanoTime() < warmUntil) op(counter++)
+        val start = System.nanoTime()
+        val end = start + (seconds * 1e9).toLong()
+        var n = 0L
+        while (System.nanoTime() < end) {
+            repeat(64) { op(counter++) }
+            n += 64
+        }
+        return n * packet.size * 8 / ((System.nanoTime() - start) / 1e9) / 1e6
+    }
+
+    val out = ByteArray(sealed.size)
+    val seal = rate { c -> sealer.seal(c, packet, 0, packet.size, 0, out, 0) }
+    val open = rate { _ -> opener.open(0, sealed, 0, sealed.size) }
+    val oneShotSeal = rate { c -> WgCrypto.aeadSeal(key, c, packet.copyOf(), ByteArray(0)) }
+    val oneShotOpen = rate { _ -> WgCrypto.aeadOpen(key, 0, sealed, 0, sealed.size, ByteArray(0)) }
+    key.fill(0)
+    sealer.wipe()
+    opener.wipe()
+    println(
+        "RESULT packet_bytes=${packet.size} seal_mbit_s=%.0f open_mbit_s=%.0f one_shot_seal_mbit_s=%.0f one_shot_open_mbit_s=%.0f"
+            .format(seal, open, oneShotSeal, oneShotOpen),
+    )
+    return 0
 }
 
 private fun ping(opts: Map<String, String>): Int {
@@ -286,8 +333,10 @@ internal object Icmp {
     fun parseEchoReply(p: ByteArray): Int? {
         if (p.size < 28 || p[9].toInt() != 1) return null
         val ihl = (p[0].toInt() and 0x0f) * 4
-        if (p.size < ihl + 8 || p[ihl].toInt() != 0) return null
-        if (checksum(p, ihl, p.size - ihl) != 0) return null
+        // The tunnel may hand over WireGuard's zero padding; the IP length says where the packet ends.
+        val total = ((p[2].toInt() and 0xff) shl 8) or (p[3].toInt() and 0xff)
+        if (total > p.size || total < ihl + 8 || p[ihl].toInt() != 0) return null
+        if (checksum(p, ihl, total - ihl) != 0) return null
         val id = ((p[ihl + 4].toInt() and 0xff) shl 8) or (p[ihl + 5].toInt() and 0xff)
         if (id != ID) return null
         return ((p[ihl + 6].toInt() and 0xff) shl 8) or (p[ihl + 7].toInt() and 0xff)

@@ -93,9 +93,6 @@ internal class WgTunnel(
     override fun send(packet: ByteArray) = send(packet, 0, packet.size)
 
     fun send(packet: ByteArray, offset: Int, length: Int) {
-        val paddedLength = (length + 15) and 15.inv()
-        val plain = ByteArray(paddedLength)
-        System.arraycopy(packet, offset, plain, 0, length)
         val keypair = synchronized(lock) {
             if (closed) throw IOException("tunnel closed")
             failure?.let { throw it }
@@ -104,7 +101,7 @@ internal class WgTunnel(
                 kp
             } else {
                 if (staged.size >= MAX_STAGED) staged.removeFirst()
-                staged.addLast(plain)
+                staged.addLast(packet.copyOfRange(offset, offset + length))
                 if (pending == null) {
                     attemptsStartedAt = System.nanoTime()
                     sendInitiationLocked()
@@ -112,25 +109,30 @@ internal class WgTunnel(
                 null
             }
         } ?: return
-        sendWith(keypair, plain)
+        sendWith(keypair, packet, offset, length)
     }
 
     private val staged = ArrayDeque<ByteArray>()
 
-    private fun sendWith(keypair: WgKeypair, plain: ByteArray) {
-        val counter = keypair.nextSendCounter()
-        val sealed = WgCrypto.aeadSeal(keypair.sendKey, counter, plain, EMPTY)
-        val msg = ByteArray(16 + sealed.size)
+    private fun sendWith(keypair: WgKeypair, packet: ByteArray, offset: Int, length: Int) {
+        // Pad to 16 bytes (whitepaper 5.4.6) and encrypt straight into the
+        // message, with no copies in between.
+        val padding = ((length + 15) and 15.inv()) - length
+        val msg = ByteArray(16 + length + padding + WgCrypto.TAG_LEN)
         msg[0] = WgHandshake.TYPE_DATA
         writeIntLe(msg, 4, keypair.remoteIndex)
+        val counter = synchronized(keypair.sealer) {
+            val c = keypair.nextSendCounter()
+            keypair.sealer.seal(c, packet, offset, length, padding, msg, 16)
+            c
+        }
         writeLongLe(msg, 8, counter)
-        System.arraycopy(sealed, 0, msg, 16, sealed.size)
         val udp = socket ?: throw IOException("tunnel closed")
         udp.send(DatagramPacket(msg, msg.size))
         val now = System.nanoTime()
         synchronized(lock) {
             lastSentAt = now
-            if (plain.isNotEmpty() && firstUnansweredSendAt == 0L) firstUnansweredSendAt = now
+            if (length > 0 && firstUnansweredSendAt == 0L) firstUnansweredSendAt = now
             if (pending == null &&
                 (keypair.ageNanos(now) > REKEY_AFTER_TIME || counter >= REKEY_AFTER_MESSAGES)
             ) {
@@ -247,7 +249,7 @@ internal class WgTunnel(
             current to list
         }
         keypair ?: return
-        if (waiting.isEmpty()) sendWith(keypair, EMPTY) else waiting.forEach { sendWith(keypair, it) }
+        if (waiting.isEmpty()) sendWith(keypair, EMPTY, 0, 0) else waiting.forEach { sendWith(keypair, it, 0, it.size) }
     }
 
     private fun onCookie(buf: ByteArray, length: Int) {
@@ -273,7 +275,7 @@ internal class WgTunnel(
         } ?: return
         if (keypair.ageNanos() >= REJECT_AFTER_TIME) return
         val plain = try {
-            WgCrypto.aeadOpen(keypair.receiveKey, counter, buf, 16, length - 16, EMPTY)
+            synchronized(keypair.opener) { keypair.opener.open(counter, buf, 16, length - 16) }
         } catch (e: WgProtocolException) {
             return
         }
@@ -289,7 +291,8 @@ internal class WgTunnel(
         if (totalLength < 20 || totalLength > plain.size) return
         val source = Ipv4.fromBytes(plain, 12)
         if (!config.allows(source)) return
-        onPacket(if (totalLength == plain.size) plain else plain.copyOf(totalLength))
+        // The padding stays on the end: the stack reads the IP header's length.
+        onPacket(plain)
     }
 
     private fun onTick() {
@@ -336,7 +339,7 @@ internal class WgTunnel(
                 keepaliveWith = kp
             }
         }
-        keepaliveWith?.let { sendWith(it, EMPTY) }
+        keepaliveWith?.let { sendWith(it, EMPTY, 0, 0) }
     }
 
     private fun jitter(): Long = (WgCrypto.randomInt() and 0x7fffffff) % 333_000_000L
