@@ -1,6 +1,6 @@
 [tool]
-id = "com.jomurgel.pocketcasts"
-label = "Slowcast"
+id = "com.davidleemartins.tunnelcasts"
+label = "Tunnelcasts"
 versionCode = 3
 versionName = "0.2.1"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]

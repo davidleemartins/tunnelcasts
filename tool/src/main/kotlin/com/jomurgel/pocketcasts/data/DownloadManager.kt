@@ -14,10 +14,13 @@ import java.io.File
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Serial episode downloader: one at a time (kind to the LP3 modem), streamed
@@ -33,11 +36,19 @@ class DownloadManager(
 ) {
     // Two stages so an episode shows as queued straight away, even while an
     // earlier download is still in flight.
-    private val intake = Channel<String>(Channel.UNLIMITED)
-    private val requests = Channel<String>(Channel.UNLIMITED)
+    private val intake = Channel<Request>(Channel.UNLIMITED)
+    private val requests = Channel<Request>(Channel.UNLIMITED)
 
+    // Guards accepting, starting and cancelling, so cancelInFlight can't miss a
+    // request that's halfway through being accepted or a transfer that's just
+    // starting. Each cancel starts a new generation; requests from an older
+    // generation are dropped instead of being downloaded.
+    private val gate = Mutex()
     @Volatile
+    private var generation = 0L
     private var transfer: Job? = null
+
+    private class Request(val uuid: String, val generation: Long)
 
     init {
         downloadsDir.mkdirs()
@@ -45,26 +56,37 @@ class DownloadManager(
             episodeDao.resetInterruptedDownloads()
             sweepOrphans()
             launch {
-                for (uuid in intake) {
-                    accept(uuid)
+                for (request in intake) {
+                    accept(request)
                 }
             }
-            for (uuid in requests) {
+            for (request in requests) {
                 // A job of its own, so one transfer can be abandoned without
-                // taking the queue behind it down too.
-                val job = launch { process(uuid) }
-                transfer = job
+                // taking the queue behind it down too. It's recorded before it
+                // starts, under the gate, so a cancel always sees it.
+                val job = gate.withLock {
+                    if (request.generation != generation) {
+                        null
+                    } else {
+                        launch(start = CoroutineStart.LAZY) { process(request.uuid) }
+                            .also { transfer = it }
+                    }
+                } ?: continue
+                job.start()
                 job.join()
             }
         }
     }
 
     fun enqueue(episodeUuid: String) {
-        intake.trySend(episodeUuid)
+        intake.trySend(Request(episodeUuid, generation))
     }
 
     /** Marks a requested episode queued, in the order requests were made. */
-    private suspend fun accept(episodeUuid: String) {
+    private suspend fun accept(request: Request) = gate.withLock {
+        // Asked for before the last cancel: forgotten along with the rest.
+        if (request.generation != generation) return@withLock
+        val episodeUuid = request.uuid
         // Already on disk or on its way: re-queueing would discard the file
         // (or the in-flight transfer) and fetch the whole episode again.
         val state = episodeDao.get(episodeUuid)?.downloadState
@@ -72,10 +94,10 @@ class DownloadManager(
             state == DownloadState.DOWNLOADING ||
             state == DownloadState.DONE
         ) {
-            return
+            return@withLock
         }
         episodeDao.updateDownloadState(episodeUuid, DownloadState.QUEUED, 0, null)
-        requests.send(episodeUuid)
+        requests.send(request)
     }
 
     suspend fun delete(episodeUuid: String) {
@@ -85,9 +107,13 @@ class DownloadManager(
 
     /** Abandon the transfer in progress and everything waiting behind it. */
     suspend fun cancelInFlight() {
-        while (intake.tryReceive().isSuccess) Unit
-        while (requests.tryReceive().isSuccess) Unit
-        transfer?.cancelAndJoin()
+        val inFlight = gate.withLock {
+            generation++
+            while (intake.tryReceive().isSuccess) Unit
+            while (requests.tryReceive().isSuccess) Unit
+            transfer.also { transfer = null }
+        }
+        inFlight?.cancelAndJoin()
         episodeDao.resetInterruptedDownloads()
     }
 

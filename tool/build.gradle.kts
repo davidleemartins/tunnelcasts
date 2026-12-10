@@ -79,6 +79,10 @@ dependencies {
     implementation(project(":sdk:client"))
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.light.keyboard)
+    // The tunnel (tunnel/ package) does its own WireGuard crypto with Bouncy Castle and
+    // talks HTTP through OkHttp. Both are on the SDK's allowlist.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.86")
+    implementation("com.squareup.okhttp3:okhttp:5.3.2")
     testImplementation(libs.kotlin.test)
     // Literal coordinates: Light's build server compiles this module against its own
     // copy of the SDK's version catalog, so aliases added to a fork's catalog don't resolve.

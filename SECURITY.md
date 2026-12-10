@@ -1,0 +1,101 @@
+# Security notes for Tunnelcasts
+
+Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it does is download episodes from shows you pick through a WireGuard tunnel to a VPN server. That means the phone holds a WireGuard config, and the config holds a private key. These notes are how I keep track of what that key is, where it lives, what protects it, and what doesn't.
+
+I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
+
+Status: **Phase 2** (the tunnel can download a file over HTTPS and is tested against a real WireGuard server in CI; nothing on the phone uses it yet).
+
+## What needs protecting
+
+A WireGuard `.conf` from a VPN provider has two secrets in it:
+
+- `PrivateKey` in `[Interface]`. This is the key the VPN provider knows the device by. Anyone who has it can connect to the provider as you from anywhere, use the account's bandwidth and locations, and whatever they do comes out of the provider's servers looking like it was you.
+- `PresharedKey` in `[Peer]`, if the config has one. On its own it's less useful to someone, but together with the private key it's the whole login, so treat it the same.
+
+The rest of the file (the server's public key, the endpoint hostname and port, the tunnel address, the DNS server) isn't secret, but don't post it in issues, logs or screenshots either, because it says which server and account slot is in use.
+
+Your Pocket Casts password and tokens are a separate thing. Slowcast already keeps them in the tool's private storage. Tunnelcasts never sends them, or any Pocket Casts traffic, through the tunnel.
+
+## Where the config lives at each step
+
+| Step | Where it is | What protects it |
+| --- | --- | --- |
+| On your computer | The WireGuard config file you download from the VPN provider | Your computer's own login and disk encryption. Delete it after uploading. |
+| Uploading to the phone | Tool Manager in your computer's browser, over Wi-Fi (or USB if your LightOS build offers it) | Tool Manager signs every request with the key in its URL, and uses HTTPS. See the gaps below about that HTTPS. |
+| In the upload folder | `files/shared/<folder>` inside the tool, the only part Tool Manager can see | **Planned (Phase 3):** the tool reads it as soon as it lands and deletes it, so it only sits there for a moment. |
+| Stored by the tool | The tool's private storage, outside `files/shared` | **Planned (Phase 3):** encrypted with an AES key that lives in the Android Keystore and can't be read out of the phone. Not in Light's backups. |
+
+I'll fill in the exact folder name and the code that does each step when they're built.
+
+## What the code does to protect it
+
+All of the tunnel code is in `tool/src/main/kotlin/com/jomurgel/pocketcasts/tunnel/`. It's written from the WireGuard whitepaper, and the crypto itself comes from Bouncy Castle, which is on Light's list of allowed libraries. Built so far:
+
+- **Config errors never show key material.** `WgConfig.kt`, `WgConfigParser.parse`: every error names the line number and the setting, never its value. If a file is rejected after a key was already decoded, the decoded bytes are zeroed before the error goes up. Files over 16 KB are refused without being parsed.
+- **The config never prints its keys.** `WgConfig.kt`, `WgConfig.toString` shows the address, DNS and endpoint and says the keys are redacted. Keys are kept as byte arrays, not strings, so they can be zeroed.
+- **Keys are wiped when the tunnel closes.** `WgTunnel.kt`, `WgTunnel.close` zeroes the session keys, any handshake in progress, the cookie state and the tunnel's own copy of the config. `WgHandshake.wipe` zeroes the handshake's ephemeral key and chaining key as soon as a handshake finishes. Caveat: the JVM can leave copies of arrays behind when it moves memory around, and Bouncy Castle keeps its own copy of a key inside the cipher while it's in use, so this narrows the window rather than guaranteeing nothing is left in RAM.
+- **Only the real server's packets get in.** `WgHandshake.consumeResponse` checks the response's MAC and AEAD tag before using anything in it, and a forged response can't spoil the real one. `WgTunnel.onData` drops any packet that doesn't decrypt, is a replay (`WgReplayWindow.accept`), uses keys older than three minutes, or comes from an address outside the config's `AllowedIPs`.
+- **Keys are renewed every two minutes.** `WgTunnel.sendWith` and `WgTunnel.onTick` start a new handshake at 120 seconds, and keys older than 180 seconds are refused, as WireGuard requires.
+- **Packets inside the tunnel are checked too.** `NetStack.kt`, `NetStack.deliver` drops anything that isn't addressed to the tunnel's own address, is a fragment, or has a bad IP, TCP or UDP checksum, and a TCP packet has to match a connection the tunnel opened (`TcpConnection.onSegment` also checks sequence numbers before it accepts a reset, as RFC 5961 says).
+- **Name lookups for tunnelled downloads go through the tunnel.** `TunnelDns.kt`, `TunnelDns.lookup` asks the DNS server from the config, over UDP inside the tunnel. They never use the phone's normal DNS.
+- **HTTPS is checked normally.** `Tunnel.kt`, `TunnelSession` gives OkHttp a socket factory (`TunnelSocket.kt`) and the tunnel's DNS, and nothing else. TLS, certificate checks and host name checks are OkHttp's and Android's own, unchanged. CI checks that a download fails with an unknown certificate and with the wrong host name.
+- **Redirects stay inside the tunnel.** A redirect is followed by the same OkHttp client, so it uses the same tunnel sockets and DNS. A redirect can't fall back to the normal connection.
+- **Stopping a download closes the tunnel.** `Tunnel.withSession`: cancelling the download closes its sockets, the WireGuard session and wipes the keys it held. CI checks that it stops within a moment.
+- **Nothing in the logs.** The tunnel's log lines are counts, timings and exception class names. No key, packet contents or exception message goes in a log line.
+
+Still to come:
+
+- Import from the upload folder, encrypt with a Keystore AES key, then delete the uploaded file. (Phase 3)
+- Never opt the upload folder or the stored config into Light's backups. (Phase 3)
+- Show only whether a config is loaded, when it was uploaded and the endpoint hostname. Never the keys. (Phase 3)
+- A "Remove config" action that deletes the stored config and its Keystore key. (Phase 3)
+- Fail closed: a show set to use the tunnel never quietly downloads over the normal connection instead. (Phase 4)
+
+## What isn't protected
+
+I'd rather know the gaps than pretend there aren't any.
+
+- **Tool Manager's HTTPS doesn't really protect uploads over Wi-Fi.** The Tool Manager URL is on `*.my.local-ip.co`, and local-ip.co publishes the private key for that certificate on its own homepage ([local-ip.co](https://local-ip.co/), "certificate key" link). So someone on the same Wi-Fi who can put themselves in the middle could read what you upload. Request signing stops them from changing your files without the key in the URL, but it doesn't hide the upload. So only upload on a Wi-Fi network you trust, or over USB.
+- **A rooted or compromised phone.** If something gets root on the phone, it can read the tool's storage and, while the tunnel is up, the key in memory. The Keystore makes the stored copy useless off the phone, but not on a compromised one.
+- **Debug builds.** A debuggable APK lets anyone with USB access and `adb` read the tool's private files (`run-as`). The stored config is encrypted with a Keystore key that can't be copied out, so the file alone isn't enough, but install a release build, not a debug one, for real use.
+- **The VPN provider sees the tunneled traffic.** Everything that goes through the tunnel is visible to the provider once it leaves their server: which audio host the phone is downloading from and how much. For an HTTPS download that's about all they see; for a plain HTTP one they'd see the whole file.
+- **The VPN provider answers the tunnel's DNS.** The DNS server in a provider's config is usually the provider's own, so they see the names looked up through the tunnel. That's the same as their seeing the traffic.
+- **The endpoint hostname is looked up on the normal connection.** Before the tunnel exists, the phone asks its normal DNS where the VPN server is. The ISP, or whoever runs that DNS, can see that the phone is connecting to that provider.
+- **Light's dev signing key is public.** The APK this repo builds by default is signed with the dev key that ships in the Light SDK. Anyone can sign an APK with that key, so allowing it in Tool Manager's Developer Keys lets any APK signed with it install as if Light approved it. Sign real installs with your own key.
+
+## Uploading the config safely
+
+Not built yet. The plan, once Phase 3 is done:
+
+1. Generate a WireGuard config on the VPN provider's site.
+2. Connect the phone by USB if your LightOS has the USB option for Tool Manager, otherwise use a Wi-Fi network you trust. Never public or shared Wi-Fi.
+3. Open Tool Manager, go to Tunnelcasts and upload the `.conf`.
+4. Check the Tunnel screen on the phone says a config is loaded and the uploaded file is gone.
+5. Delete the `.conf` from your computer.
+
+## Removing the config, and what to do if it leaks
+
+- On the phone: Tunnel screen, "Remove config". **Not built yet.** That deletes the stored config and its Keystore key. Uninstalling the tool also removes both.
+- At the VPN provider: revoke or delete the key pair in the account's WireGuard settings. That's how you cut off a key you think leaked. Then generate a new config with a new key pair and upload that.
+
+## What's been tested
+
+| What | How | Status |
+| --- | --- | --- |
+| Config parser rejects bad input without echoing keys | Unit tests (`WgConfigTest`) | Passes |
+| Crypto primitives match published test vectors (RFC 7693, RFC 8439, RFC 7748, XChaCha20 draft) | Unit tests (`WgCryptoTest`) | Passes |
+| Handshake, preshared key, cookie replies, forged responses, replay window | Unit tests (`WgHandshakeTest`) | Passes |
+| Handshake and data with a real WireGuard peer, including a run past three minutes for rekeying | CI (`wireguard` job) | Passes (kernel WireGuard peer: 250 of 250 pings over 3 handshakes) |
+| TCP over a simulated link with loss, duplication, corruption and reordering; every byte checked | Unit tests (`TcpOverLossyLinkTest`) | Passes |
+| DNS queries and answers, including bad and empty answers | Unit tests (`TunnelDnsTest`) | Passes |
+| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | Passes (52,428,800 bytes in 2.07 s, about 202 Mbit/s, hash matches) |
+| Same download over a lossy link (netem: delay, loss, reordering) | CI (`wireguard` job) | Passes, but slow (40 ms delay, 2% loss, 5% reordering: 362 s, about 1.2 Mbit/s, hash matches) |
+| HTTP to HTTPS redirect stays in the tunnel | CI (`wireguard` job) | Passes (2.10 s, hash matches) |
+| Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 9 ms after the cancel, at about 5 MB) |
+| HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
+| ipinfo.io probe through a real peer | CI (`wireguard` job) | Passes (ipinfo.io answered through the peer) |
+| Keystore encryption, import deletes the uploaded file, nothing in logs, Remove config leaves nothing | Emulator in CI | Not built yet |
+| Keystore works on LightOS | A real Light Phone III | Needs the real phone |
+| Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
+| Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |

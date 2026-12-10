@@ -54,3 +54,8 @@ __pycache__/
 
 ### Signing keys ###
 /signer/keys/
+
+### Tunnelcasts ###
+# WireGuard configs hold private keys. They never go in this repo.
+*.conf
+!builder/proxy/nginx.conf
