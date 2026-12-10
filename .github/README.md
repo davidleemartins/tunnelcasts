@@ -20,37 +20,41 @@ So this is a tool for the Light Phone III that signs into your Pocket Casts acco
 ## What it does
 
 - Signs in with your Pocket Casts email and password
-- Shows your subscribed podcasts and their episodes, cached so the list opens without a connection
-- Streams episodes, or downloads them for offline listening
-- Keeps playing with the screen off or after you leave the tool
+- Opens on an index of your library: podcasts, what you're partway through, starred, downloads and Up Next
+- Shows your subscribed podcasts and their episodes, cached so the lists open without a connection
+- Streams episodes, or downloads them for offline listening. Streaming on mobile data asks first.
+- Keeps playing with the screen off or after you leave the tool, with a mini-player on most screens
 - Syncs listening position both ways — start on the web, finish on the phone
-- Syncs Up Next both ways: play next, play last, remove, move to top, clear
+- Syncs Up Next both ways: play next, play last, move up, down or to the top, remove, clear
 - Mark played or unplayed, archive and star, all synced with your account
-- Play/pause, 15-second skips (on the lock screen too), playback speed
+- Show notes as plain text, saved so they open offline
+- Mark a whole show played, or unsubscribe from it
+- A seek bar you can drag, 15-second skips (on the lock screen too), playback speed with a default for new episodes
 - A sleep timer: 15, 30 or 60 minutes, or the end of the episode
 - Swipe in from the left edge to go back
 - Refreshes in a few seconds by asking only for what changed, the way the Pocket Casts apps do
-- Sorts your podcasts by name, latest release or date added, either direction
+- Sorts your podcasts by latest episode, name or date added
 - Badges the way the app does them: a count of unfinished episodes, or a dot when the newest one hasn't been started
-- Remembers each show's episode order (the same six Pocket Casts offers) and whether its archived episodes are showing
-- Optionally stays on the episode when you hit play instead of jumping to the player
+- Remembers each show's episode order (the same six Pocket Casts offers), which episodes it lists, and whether its archived episodes are showing
+- Optional cover art, converted to black and white or gray and fetched over Wi-Fi only, with list, small grid and large grid views
 
 ## What it doesn't do (yet)
 
 - **Google or Apple sign-in.** There's no browser on the phone, so only email-and-password accounts work.
 - **Search or subscribe.** Add shows from another device and they turn up here on the next refresh.
 - **Auto-download.** Downloads are one episode at a time, by hand.
-- Show notes, chapters, bookmarks, folders, filters, stats, rating.
+- Per-show speed, skipping intros and outros, chapters, bookmarks, folders, filters, stats, rating.
 
 ## What leaves your phone
 
-The tool talks to three hosts, all run by Pocket Casts, plus whichever server hosts the audio for an episode you play or download. Every request says it's from Slowcast, with a link back to this repo.
+The tool talks to four hosts, all run by Pocket Casts, plus whichever server hosts the audio for an episode you play or download. Every request says it's from Slowcast, with a link back to this repo.
 
 | Where | What gets sent |
 | --- | --- |
 | `api.pocketcasts.com` | Your email and password at sign-in. After that an access token, your listening positions, played/archived/starred state, and Up Next changes. |
 | `refresh.pocketcasts.com` | The IDs of your podcasts and of the newest episode the tool has for each, to ask what's new. No account details. |
-| `cache.pocketcasts.com` | The ID of a podcast, to fetch its whole episode list the first time, or when lots is new. No account details. |
+| `cache.pocketcasts.com` | The ID of a podcast, to fetch its whole episode list the first time, or when lots is new. The ID of an episode, for its show notes. No account details. |
+| `static.pocketcasts.com` | Only with Show artwork on, and only over Wi-Fi: the ID of a podcast, for its cover. No account details. |
 | The podcast's audio host | A plain request for the audio file, same as any podcast app makes. |
 
 That's all of it. No analytics, no crash reporting, no ads, and nothing goes to me.
@@ -67,7 +71,8 @@ The parts worth reading, under `tool/src/main/kotlin/com/jomurgel/pocketcasts/`:
 
 - `data/api/` — the Pocket Casts HTTP calls and their JSON shapes
 - `data/sync/SyncBackend.kt` — the interface the rest of the tool talks to. Pocket Casts is one implementation; a gpodder-style or plain-RSS one could replace it without touching the UI.
-- `data/` — library cache, progress and episode-state outboxes, Up Next, downloads
+- `data/` — library cache, progress and episode-state outboxes, Up Next, downloads, show notes
+- `data/artwork/` — fetching covers and converting them for the screen
 - `playback/` — the one player the tool owns, and the logic keeping it in step with Up Next
 - `ui/` — screens, built with Light's UI library
 
