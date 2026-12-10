@@ -1,11 +1,23 @@
 name: Tunnelcasts
 
+# Actions minutes are limited, so this runs on pull requests and by hand, not
+# again on main after a merge. A manual run can pick one job, and the two long
+# tunnel tests (the four-minute rekey run and the lossy download) only run by
+# hand with "long" ticked.
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      job:
+        description: Which job to run
+        type: choice
+        options: [all, tool, wireguard, emulator]
+        default: all
+      long:
+        description: Also run the long tunnel tests (about 10 extra minutes)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,6 +29,7 @@ concurrency:
 jobs:
   tool:
     name: Tool unit tests and APKs
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'tool'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -54,6 +67,7 @@ jobs:
 
   wireguard:
     name: Tunnel against a real WireGuard peer
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'wireguard'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -89,6 +103,7 @@ jobs:
       # Longer than REJECT_AFTER_TIME (180 s), so the session has to rekey
       # without losing traffic, the way a long episode download would.
       - name: Four-minute run that has to rekey
+        if: inputs.long
         run: ci/wg-harness/build/install/wg-harness/bin/wg-harness ping --conf "$WORK/client.conf" --target 10.77.0.1 --seconds 250
 
       # DNS and a web server on the far side of the tunnel. The HTTPS
@@ -150,6 +165,7 @@ jobs:
 
       # Loss, delay and reordering on the peer's side, from the kernel's netem.
       - name: 50 MiB download over a lossy link
+        if: inputs.long
         run: |
           sudo modprobe sch_netem || true
           sudo tc qdisc add dev wgpeer0 root netem delay 40ms 15ms loss 2% reorder 5%
@@ -172,4 +188,95 @@ jobs:
         with:
           name: tunnel-test-report
           path: ci/wg-harness/build/reports/
+          if-no-files-found: ignore
+
+  emulator:
+    name: Tunnel config on the Android emulator
+    if: github.event_name != 'workflow_dispatch' || inputs.job == 'all' || inputs.job == 'emulator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The LightOS emulator app has to be signed with the AOSP platform test key
+      # (public, it only works on test-keys emulator images), as docs/system_app says.
+      # Taken from AOSP's own source tree.
+      - name: AOSP platform test key for the LightOS emulator
+        run: |
+          base=https://android.googlesource.com/platform/build/+/refs/heads/main/target/product/security
+          tmp=$(mktemp -d)
+          curl -fsSL "$base/platform.pk8?format=TEXT" | base64 -d > "$tmp/platform.pk8"
+          curl -fsSL "$base/platform.x509.pem?format=TEXT" | base64 -d > "$tmp/platform.x509.pem"
+          openssl pkcs8 -inform DER -nocrypt -in "$tmp/platform.pk8" -out "$tmp/platform.pem"
+          openssl pkcs12 -export -in "$tmp/platform.x509.pem" -inkey "$tmp/platform.pem" -name platform \
+            -out "$tmp/platform.p12" -passout pass:android
+          mkdir -p sdk/emulator/keys
+          keytool -importkeystore -srckeystore "$tmp/platform.p12" -srcstoretype PKCS12 -srcstorepass android \
+            -destkeystore sdk/emulator/keys/platform.jks -deststoretype JKS -deststorepass android
+          rm -rf "$tmp"
+
+      # Same tool, pointed at the LightOS emulator instead of LightOS (the switch
+      # lighttool.toml describes). Only this CI copy is changed.
+      - name: Build the LightOS emulator and Tunnelcasts for it
+        run: |
+          sed -i 's/^serverPackage = "com.lightos"/serverPackage = "com.thelightphone.sdk.emulator"/' tool/lighttool.toml
+          ./gradlew --stacktrace -DlightSdk.allowAltServerPackage=true :sdk:emulator:assembleDebug :tool:assembleDebug
+
+      - name: Install WireGuard tools and dnsmasq
+        run: sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools dnsmasq-base
+
+      # A throwaway peer on the runner. The emulator reaches the runner at 10.0.2.2.
+      # The peer forwards to the internet so "Test tunnel" can reach ipinfo.io.
+      - name: Start a throwaway WireGuard peer
+        run: |
+          WORK=$(mktemp -d)
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+          sudo WORK="$WORK" ci/wg-harness/scripts/local-peer.sh
+          sudo WORK="$WORK" ci/wg-harness/scripts/test-services.sh
+          sudo chown -R "$(id -u)" "$WORK"
+          sed 's#^Endpoint = .*#Endpoint = 10.0.2.2:51820#' "$WORK/client-internet.conf" > "$WORK/emulator.conf"
+          DEV=$(ip route show default | awk '{print $5; exit}')
+          sudo sysctl -q -w net.ipv4.ip_forward=1
+          sudo iptables -t nat -A POSTROUTING -s 10.77.0.0/24 -o "$DEV" -j MASQUERADE
+          sudo iptables -I FORWARD -i wgpeer0 -j ACCEPT
+          sudo iptables -I FORWARD -o wgpeer0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+
+      - name: Run the emulator test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -writable-system -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: >-
+            EMU_APK=sdk/emulator/build/outputs/apk/debug/emulator-debug.apk
+            TOOL_APK=tool/build/outputs/apk/debug/tool-debug.apk
+            CONF=$WORK/emulator.conf OUT=$PWD/emulator-out ci/emulator/e2e.sh
+
+      - name: Emulator screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-test
+          path: |
+            emulator-out/*.png
+            emulator-out/*.txt
           if-no-files-found: ignore

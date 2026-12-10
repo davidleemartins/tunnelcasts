@@ -183,6 +183,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             )
                         }
                     }
+                    SettingsAction("TUNNEL") { navigateTo(screenFactory = { TunnelScreen(it) }) }
                     SettingsAction("CLEAR DOWNLOADS") { viewModel.clearDownloads() }
                     if (signOut != SignOutState.IDLE) {
                         SettingsAction("SIGNING OUT…") {}
