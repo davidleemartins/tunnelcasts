@@ -190,13 +190,7 @@ class ShowSettingsScreen(
                     SettingsRow("Artwork", viewModel::cycleArtworkMode, end = RowEnd.Value(artworkMode.label))
                 }
 
-                // Drawn now so the layout doesn't shift when they arrive; they do nothing yet.
-                SectionLabel("PLAYBACK · LATER")
-                SettingsRow("Speed", {}, end = RowEnd.Value("DEFAULT"), enabled = false)
-                SettingsRow("Skip intro", {}, end = RowEnd.Value("OFF"), enabled = false)
-                SettingsRow("Skip outro", {}, end = RowEnd.Value("OFF"), enabled = false)
-                SettingsRow("Auto-download", {}, end = RowEnd.Toggle(false), enabled = false)
-
+                // Set apart from the rows above, so it doesn't read as one more display choice.
                 SettingsRow(
                     label = when {
                         unsubscribe == UnsubscribeState.RUNNING || unsubscribe == UnsubscribeState.DONE -> "Unsubscribing…"
@@ -204,6 +198,7 @@ class ShowSettingsScreen(
                         else -> "Unsubscribe"
                     },
                     onClick = viewModel::tapUnsubscribe,
+                    modifier = Modifier.padding(top = 32.lp3Dp()),
                     enabled = unsubscribe != UnsubscribeState.RUNNING && unsubscribe != UnsubscribeState.DONE,
                 )
                 if (unsubscribe == UnsubscribeState.FAILED) {
