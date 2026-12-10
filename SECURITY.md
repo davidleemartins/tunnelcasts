@@ -101,11 +101,11 @@ Built, but only tested on the emulator so far.
 | HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
 | ipinfo.io probe through a real peer | CI (`wireguard` job) | Passes (ipinfo.io answered through the peer) |
 | Store: import, rejecting bad files, deleting uploads, wrong key, tampered file, Remove config | Unit tests (`TunnelConfigStoreTest`, with a stand-in key) | Passes |
-| Reading the ipinfo.io answer | Unit tests (`TunnelProbeTest`) | EMU_UNIT |
-| Upload is deleted after import and the stored file holds no key | Emulator in CI (real Android Keystore) | EMU_IMPORT |
-| Tunnel screen shows the config, Test tunnel shows country, city and IP | Emulator in CI | EMU_TEST |
-| Remove config leaves nothing, and the old file can't be read back | Emulator in CI | EMU_REMOVE |
-| No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | EMU_LOGS |
+| Reading the ipinfo.io answer | Unit tests (`TunnelProbeTest`) | Passes |
+| Upload is deleted after import and the stored file holds no key | Emulator in CI (real Android Keystore) | Passes (upload gone within seconds; stored file 341 bytes, starts with the TCC1 header, no key in it raw or base64) |
+| Tunnel screen shows the config, Test tunnel shows country, city and IP | Emulator in CI | Passes (Config loaded, server host and upload time shown; Test tunnel showed country, city and IP through the throwaway peer) |
+| Remove config leaves nothing, and the old file can't be read back | Emulator in CI | Passes (no files left in either folder; the saved encrypted copy put back after removal didn't open) |
+| No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | Passes (about 140 KB of logcat, no key as base64, raw or hex) |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
 | Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |

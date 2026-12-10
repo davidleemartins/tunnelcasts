@@ -6,7 +6,7 @@ Why: certain podcasts have different ads depending on location. With Tunnelcasts
 
 It works with any VPN provider that gives you a standard WireGuard `.conf` file. The tunnel is written in Kotlin inside `tool/`, using only libraries Light's SDK allows, so it builds under the same rules as any other Light tool. It installs as its own tool (`com.davidleemartins.tunnelcasts`), next to Slowcast rather than replacing it.
 
-Status: in progress, and not ready for everyday use yet. The tunnel works and downloads over HTTPS in CI. Loading the config on the phone is being built now, and nothing has been tested on a real Light Phone III yet. I'll add install steps once there's a build worth installing.
+Status: in progress, and not ready for everyday use yet. The tunnel works and downloads over HTTPS in CI, and loading, testing and removing the config works on the Android emulator in CI. Nothing has been tested on a real Light Phone III yet, and no show downloads through the tunnel yet. I'll add install steps once there's a build worth installing.
 
 The WireGuard config holds the private key for your VPN account, so how it gets onto the phone and how it's stored matters. [SECURITY.md](../SECURITY.md) covers all of that, including what isn't protected. Please read it before you load a config.
 
