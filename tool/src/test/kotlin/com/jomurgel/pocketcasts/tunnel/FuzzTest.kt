@@ -114,11 +114,23 @@ class FuzzTest {
 
     @Test
     fun tcpSurvivesMangledSegmentsInTheMiddleOfADownload() {
-        // One download per 2,000 rounds, each with its own seed, up to ten.
-        for (seed in 0 until (rounds / 2_000).coerceIn(1, 10)) mangledDownload(303L + seed)
+        // One download per 2,000 rounds, each with its own seed, up to ten. A forged segment
+        // can legitimately end a download early: one longer than the segment it copies puts
+        // its extra bytes into the stream, and after that the two sides no longer agree.
+        // (Inside the tunnel only the VPN server could send one, and TLS would catch the
+        // damage.) So a download may stop early, and more seeds run until enough went in.
+        val planned = (rounds / 2_000).coerceIn(1, 10)
+        var total = 0L
+        var seed = 0
+        while (seed < planned || (total <= 500L * planned && seed < planned + 10)) {
+            total += mangledDownload(303L + seed)
+            seed++
+        }
+        assertTrue(total > 500L * planned, "enough mangled segments went in ($total over $seed downloads)")
     }
 
-    private fun mangledDownload(seed: Long) {
+    /** One download with mangled segments mixed in. Returns how many went in. */
+    private fun mangledDownload(seed: Long): Long {
         // A real download from the test server, with a stream of mangled copies of the
         // server's own segments mixed in. Their checksums are fixed up so they get past
         // the IP layer into TCP, the way a broken or hostile server's packets would.
@@ -157,7 +169,7 @@ class FuzzTest {
             val buf = ByteArray(32 * 1024)
             try {
                 while (true) {
-                    val n = conn.read(buf, 0, buf.size, 30_000)
+                    val n = conn.read(buf, 0, buf.size, 10_000)
                     if (n == -1) break
                     got += n
                 }
@@ -174,9 +186,9 @@ class FuzzTest {
             toClient.close()
         }
         if (errors.isNotEmpty()) fail("TCP threw ${errors.first()::class.simpleName} on a mangled segment", errors.first())
-        assertTrue(injected.get() > 500, "enough mangled segments went in (${injected.get()})")
         assertTrue(got > 0, "the download got somewhere ($ended)")
         println("tcp fuzz seed $seed: ${injected.get()} mangled segments, $got of $bytes bytes, $ended")
+        return injected.get()
     }
 
     /** A copy of [p] with its TCP header or options changed and checksums made valid again. */
