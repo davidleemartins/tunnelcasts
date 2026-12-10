@@ -1,6 +1,10 @@
 package com.jomurgel.pocketcasts.tunnel
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.Closeable
@@ -8,7 +12,10 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.Proxy
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -21,20 +28,55 @@ object Tunnel {
     /** Answers with the public IP, city and country it sees us coming from. */
     const val PROBE_URL = "https://ipinfo.io/json"
 
-    /** Fetches [url] through the tunnel and returns the body as text. For "Test tunnel". */
-    suspend fun probe(config: WgConfig, url: String = PROBE_URL, log: (String) -> Unit = {}): String =
-        withSession(config, log) { session ->
-            session.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code} from the test page")
-                response.body.string()
-            }
+    /** How many times a download that broke partway is picked up again. */
+    const val MAX_RESUMES = 3
+
+    /**
+     * One WireGuard session at a time. The VPN server keeps one session per key and sends its
+     * replies to the newest, so a second session with the same key would take the first one's
+     * replies away from it. Downloads and lookups wait their turn; "Test tunnel" doesn't wait,
+     * it says a download is running.
+     */
+    internal val gate = Mutex()
+
+    /**
+     * Fetches [url] through the tunnel and returns the body as text. For "Test tunnel". Throws
+     * [TunnelBusyException] straight away if a download is using the tunnel.
+     */
+    suspend fun probe(config: WgConfig, url: String = PROBE_URL, log: (String) -> Unit = {}): String {
+        if (!gate.tryLock()) throw TunnelBusyException()
+        try {
+            return withSession(config, log) { session -> getText(session.client, url, null) }
+        } finally {
+            gate.unlock()
         }
+    }
+
+    /**
+     * Fetches [url] through the tunnel and returns the body as text, waiting for any download
+     * using the tunnel to finish first. For small lookups, like the ad check's.
+     */
+    suspend fun get(config: WgConfig, url: String, userAgent: String? = null, log: (String) -> Unit = {}): String =
+        gate.withLock { withSession(config, log) { session -> getText(session.client, url, userAgent) } }
+
+    private fun getText(client: OkHttpClient, url: String, userAgent: String?): String {
+        val request = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
+        return client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw TunnelHttpException(response.code)
+            response.body.string()
+        }
+    }
 
     /**
      * Downloads [url] through the tunnel into [outFile], replacing it.
      * [onProgress] gets bytes so far and the total, if the server sent one.
      * [onAddresses] gets the addresses the download went through, the final one
      * (after redirects) first. Returns the number of bytes written.
+     *
+     * If the transfer breaks partway, a fresh session picks it up where it stopped, up to
+     * [MAX_RESUMES] times, when the server can promise it's still the same file (see
+     * [DownloadState]). Otherwise it starts again from the beginning. It always stays in the
+     * tunnel.
      */
     suspend fun fetch(
         config: WgConfig,
@@ -44,28 +86,102 @@ object Tunnel {
         userAgent: String? = null,
         onAddresses: (List<String>) -> Unit = {},
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
-    ): Long = withSession(config, log) { session ->
-        val request = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
-        session.client.newCall(request).execute().use { response ->
+    ): Long = gate.withLock {
+        fetchResuming(url, outFile, log, userAgent, onAddresses, onProgress) { block -> withSession(config, log) { s -> block(s.client) } }
+    }
+
+    /**
+     * The resume loop behind [fetch]. [session] runs one attempt with the HTTP client of a new
+     * WireGuard session; the CI harness passes its own to break a session on purpose, and the
+     * unit tests a client with made-up answers.
+     */
+    internal suspend fun fetchResuming(
+        url: String,
+        outFile: File,
+        log: (String) -> Unit,
+        userAgent: String?,
+        onAddresses: (List<String>) -> Unit,
+        onProgress: (downloaded: Long, total: Long?) -> Unit,
+        maxResumes: Int = MAX_RESUMES,
+        pauseMs: Long = 2_000,
+        session: suspend ((OkHttpClient) -> Long) -> Long,
+    ): Long {
+        val state = DownloadState()
+        var resumes = 0
+        // Only a download that got some of the file is tried again. One that fails before
+        // that (no tunnel, a bad certificate, an unknown host) fails straight away, as before.
+        var received = false
+        while (true) {
+            val before = state.written
+            try {
+                return session { client -> transfer(client, url, outFile, userAgent, state, onAddresses, onProgress) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TunnelHttpException) {
+                throw e
+            } catch (e: IOException) {
+                received = received || before > 0 || state.written > 0
+                if (!received || resumes >= maxResumes || !worthResuming(e)) throw e
+            }
+            resumes++
+            log("download broke at ${state.written / 1024} KiB (had ${before / 1024} KiB), resume $resumes of $maxResumes")
+            delay(pauseMs)
+        }
+    }
+
+    /** A certificate or host name problem won't go away by asking again. */
+    private fun worthResuming(e: IOException): Boolean =
+        e !is SSLHandshakeException && e !is SSLPeerUnverifiedException && e !is UnknownHostException
+
+    /** One attempt: asks for the rest of the file if it can, otherwise the whole of it. */
+    internal fun transfer(
+        client: OkHttpClient,
+        url: String,
+        outFile: File,
+        userAgent: String?,
+        state: DownloadState,
+        onAddresses: (List<String>) -> Unit,
+        onProgress: (downloaded: Long, total: Long?) -> Unit,
+    ): Long {
+        val request = Request.Builder().url(url)
+            .apply { userAgent?.let { header("User-Agent", it) } }
+            // Byte counts must match the file, so no compression. Audio doesn't compress anyway.
+            .header("Accept-Encoding", "identity")
+            .apply {
+                state.resumeHeaders()?.let { (range, ifRange) ->
+                    header("Range", range)
+                    header("If-Range", ifRange)
+                }
+            }
+            .build()
+        client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw TunnelHttpException(response.code)
             onAddresses(generateSequence(response) { it.priorResponse }.map { it.request.url.toString() }.toList())
             val body = response.body
-            val total = body.contentLength().takeIf { it >= 0 }
-            var written = 0L
+            val append = state.accept(
+                code = response.code,
+                contentRange = response.header("Content-Range"),
+                contentLength = body.contentLength().takeIf { it >= 0 },
+                etag = response.header("ETag"),
+                lastModified = response.header("Last-Modified"),
+            )
             body.byteStream().use { input ->
-                FileOutputStream(outFile).use { out ->
+                FileOutputStream(outFile, append).use { out ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         val n = input.read(buffer)
                         if (n == -1) break
                         out.write(buffer, 0, n)
-                        written += n
-                        onProgress(written, total)
+                        state.written += n
+                        onProgress(state.written, state.total)
                     }
                 }
             }
-            if (total != null && written != total) throw IOException("Download ended early ($written of $total bytes).")
-            written
+            val total = state.total
+            if (total != null && state.written != total) {
+                throw IOException("Download ended early (${state.written} of $total bytes).")
+            }
+            return state.written
         }
     }
 
@@ -97,6 +213,70 @@ object Tunnel {
             }
         }
 }
+
+/**
+ * Where one download stands across attempts, and whether it can carry on from there.
+ *
+ * Carrying on needs the server to name this version of the file: a strong ETag, or failing
+ * that a Last-Modified date. The next attempt asks for the rest with Range and If-Range, so if
+ * the file has changed the server sends all of it again (200) instead of the rest (206), and we
+ * start over. A 206 that doesn't start exactly where we stopped also starts over.
+ */
+internal class DownloadState {
+    var written = 0L
+    var total: Long? = null
+    private var validator: String? = null
+
+    /** Range and If-Range for the next attempt, or null to ask for the whole file. */
+    fun resumeHeaders(): Pair<String, String>? {
+        val v = validator ?: return null
+        if (written <= 0) return null
+        return "bytes=$written-" to v
+    }
+
+    /**
+     * Takes in a successful answer's headers. Returns true to add to what's on disk, false to
+     * start the file again (and resets the count).
+     */
+    fun accept(code: Int, contentRange: String?, contentLength: Long?, etag: String?, lastModified: String?): Boolean {
+        val asked = resumeHeaders() != null
+        if (asked && code == 206) {
+            val range = parseContentRange(contentRange)
+            if (range != null && range.first == written) {
+                total = range.second ?: total
+                return true
+            }
+        }
+        // A full answer, or a partial one we can't use: start from nothing.
+        written = 0
+        total = if (code == 206) parseContentRange(contentRange)?.second else contentLength
+        validator = strongEtag(etag) ?: lastModified?.takeIf { it.isNotBlank() }
+        if (code == 206) {
+            // We didn't ask for this part, or it's the wrong part: no safe way to use it.
+            throw IOException("The server sent part of the file we didn't ask for.")
+        }
+        return false
+    }
+
+    companion object {
+        /** "bytes START-END/TOTAL" (TOTAL may be "*") to START and TOTAL. Null if it doesn't read. */
+        fun parseContentRange(value: String?): Pair<Long, Long?>? {
+            val m = Regex("""^\s*bytes\s+(\d+)-(\d+)/(\d+|\*)\s*$""", RegexOption.IGNORE_CASE).find(value ?: return null)
+                ?: return null
+            val start = m.groupValues[1].toLongOrNull() ?: return null
+            val end = m.groupValues[2].toLongOrNull() ?: return null
+            if (end < start) return null
+            return start to m.groupValues[3].toLongOrNull()
+        }
+
+        /** If-Range only works with a strong ETag; a weak one (W/"...") can't promise the same bytes. */
+        fun strongEtag(value: String?): String? =
+            value?.trim()?.takeIf { it.startsWith("\"") && it.endsWith("\"") && it.length >= 2 }
+    }
+}
+
+/** "Test tunnel" while a download is using the tunnel. */
+class TunnelBusyException : IOException("A tunnel download is running.")
 
 /** The WireGuard session didn't come up: the server didn't answer, or its name didn't resolve. */
 class TunnelUnavailableException(cause: IOException) : IOException(

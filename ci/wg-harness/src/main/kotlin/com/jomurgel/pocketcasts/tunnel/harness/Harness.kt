@@ -2,6 +2,8 @@ package com.jomurgel.pocketcasts.tunnel.harness
 
 import com.jomurgel.pocketcasts.tunnel.Ipv4
 import com.jomurgel.pocketcasts.tunnel.Tunnel
+import com.jomurgel.pocketcasts.tunnel.TunnelBusyException
+import com.jomurgel.pocketcasts.tunnel.TunnelSession
 import com.jomurgel.pocketcasts.tunnel.TunnelDownloadException
 import com.jomurgel.pocketcasts.tunnel.TunnelDownloader
 import com.jomurgel.pocketcasts.tunnel.WgConfigParser
@@ -43,6 +45,18 @@ import kotlin.system.exitProcess
  *       --expect-fail, fail with a message containing TEXT and write nothing.
  *       With it off it must leave the download alone. "none" means no config.
  *
+ *   resume --conf FILE --url URL --out FILE --break-at BYTES [--sha256 HEX]
+ *       Downloads through the tunnel and kills the WireGuard session once
+ *       BYTES have arrived. The download has to carry on from where it broke
+ *       in a new session, not start over, and the hash has to match.
+ *
+ *   overlap --conf FILE --url URL --small URL --out FILE --guard on|off [--sha256 HEX]
+ *       Starts a download and, 5 MB in, asks for SMALL in a second session,
+ *       the way "Test tunnel" would. With the guard on, the second request
+ *       must be refused at once and the download must finish untouched. With
+ *       it off, the second session opens anyway (same key), and this prints
+ *       what happened to both. That run is a report, not a pass or fail.
+ *
  *   crypto [--seconds N]
  *       Measures how fast this machine encrypts and decrypts full-size tunnel
  *       packets with a throwaway key, the way the tunnel does it, and the
@@ -57,6 +71,8 @@ fun main(args: Array<String>) {
         "cancel" -> cancel(opts)
         "route" -> route(opts)
         "crypto" -> crypto(opts)
+        "resume" -> resume(opts)
+        "overlap" -> overlap(opts)
         else -> {
             System.err.println("usage: ping|fetch|probe|cancel|route|crypto (see Harness.kt)")
             2
@@ -281,6 +297,99 @@ private fun cancel(opts: Map<String, String>): Int {
     if (outcome != "cancelled") return fail("download wasn't cancelled")
     if (elapsedMs > 3_000) return fail("cancel took too long")
     if (onDisk > cancelledAt + 8L * 1024 * 1024) return fail("download kept going after cancel")
+    return 0
+}
+
+private fun resume(opts: Map<String, String>): Int {
+    val config = loadConfig(opts)
+    val out = File(opts.getValue("out"))
+    val breakAt = opts.getValue("break-at").toLong()
+    var current: TunnelSession? = null
+    var sessions = 0
+    var broken = false
+    var firstAfterBreak: Long? = null
+    val lines = mutableListOf<String>()
+    val started = System.nanoTime()
+    val bytes = runBlocking {
+        Tunnel.fetchResuming(
+            opts.getValue("url"), out, { lines += it; logLine(it) }, "wg-harness", {},
+            { done, _ ->
+                if (broken && firstAfterBreak == null) firstAfterBreak = done
+                if (!broken && done >= breakAt) {
+                    broken = true
+                    current?.close() // as if the network dropped
+                }
+            },
+            pauseMs = 500,
+        ) { block ->
+            Tunnel.withSession(config, logLine) { s ->
+                current = s
+                sessions++
+                block(s.client)
+            }
+        }
+    }
+    val seconds = (System.nanoTime() - started) / 1e9
+    val hash = sha256(out)
+    val continued = firstAfterBreak?.let { it > breakAt / 2 } == true
+    println("RESULT bytes=$bytes seconds=${"%.2f".format(seconds)} sessions=$sessions first_after_break=${firstAfterBreak ?: "none"} continued=$continued sha256=$hash")
+    if (!broken) return fail("the session was never broken")
+    if (sessions != 2) return fail("expected exactly one resume, saw ${sessions - 1}")
+    if (!continued) return fail("the download started over instead of carrying on")
+    val expected = opts["sha256"]
+    if (expected != null && !expected.equals(hash, ignoreCase = true)) return fail("hash mismatch")
+    return 0
+}
+
+private fun overlap(opts: Map<String, String>): Int {
+    val config = loadConfig(opts)
+    val out = File(opts.getValue("out"))
+    val guard = opts.getValue("guard") == "on"
+    var second = "not tried"
+    var downloadOutcome = "none"
+    val resumes = AtomicInteger()
+    val started = System.nanoTime()
+    runBlocking {
+        val reached = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val download = launch(Dispatchers.Default) {
+            downloadOutcome = try {
+                Tunnel.fetch(config, opts.getValue("url"), out, { line ->
+                    if (line.startsWith("download broke")) resumes.incrementAndGet()
+                    logLine(line)
+                }) { done, _ -> if (done >= 5_000_000) reached.complete(Unit) }
+                "finished"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "failed (${e::class.simpleName})"
+            }
+        }
+        reached.await()
+        val t0 = System.nanoTime()
+        second = try {
+            val body = if (guard) {
+                Tunnel.probe(config, opts.getValue("small"), logLine)
+            } else {
+                // Straight to a second session, around the guard, as the app did before it.
+                Tunnel.withSession(config, logLine) { s ->
+                    s.client.newCall(okhttp3.Request.Builder().url(opts.getValue("small")).build()).execute().use { it.body.string() }
+                }
+            }
+            "answered ${body.length} bytes"
+        } catch (e: TunnelBusyException) {
+            "refused (download running)"
+        } catch (e: Exception) {
+            "failed (${e::class.simpleName})"
+        } + " after ${(System.nanoTime() - t0) / 1_000_000} ms"
+        download.join()
+    }
+    val seconds = (System.nanoTime() - started) / 1e9
+    val hash = if (out.exists()) sha256(out) else "none"
+    val hashOk = opts["sha256"]?.equals(hash, ignoreCase = true) ?: true
+    println("RESULT guard=${if (guard) "on" else "off"} second=\"$second\" download=$downloadOutcome resumes=${resumes.get()} seconds=${"%.2f".format(seconds)} hash_ok=$hashOk")
+    if (!guard) return 0
+    if (!second.startsWith("refused")) return fail("the second session wasn't refused")
+    if (downloadOutcome != "finished" || resumes.get() != 0 || !hashOk) return fail("the download didn't finish cleanly")
     return 0
 }
 

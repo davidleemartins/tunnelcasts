@@ -57,7 +57,10 @@ object TunnelcastsGraph {
             recordFailure = shows::setFailure,
             userAgent = USER_AGENT,
             adCheck = AdCheck(
-                listedDurationMs = AdCheck.spreakerListedDuration(USER_AGENT),
+                // Through the tunnel, like the download itself.
+                listedDurationMs = AdCheck.spreakerListedDurationThroughTunnel(USER_AGENT, loadConfig = {
+                    withContext(Dispatchers.IO) { store.load() }
+                }),
                 fileDurationMs = ::measuredDurationMs,
                 record = shows::setAdCheck,
                 log = { Log.i(LOG_TAG, it) },

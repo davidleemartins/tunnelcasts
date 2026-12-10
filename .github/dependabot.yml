@@ -1,0 +1,10 @@
+# Keeps the pinned GitHub Actions in .github/workflows/tunnelcasts.yml up to
+# date. Each update comes as its own pull request, and CI runs on it first.
+# Only the Actions are watched here: Gradle updates could touch the app's own
+# dependencies, which the Light SDK's allowlist decides.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

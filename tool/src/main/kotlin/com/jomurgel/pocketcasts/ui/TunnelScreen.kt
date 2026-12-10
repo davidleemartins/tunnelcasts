@@ -16,6 +16,7 @@ import com.jomurgel.pocketcasts.tunnel.ImportResult
 import com.jomurgel.pocketcasts.tunnel.Tunnel
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigSummary
+import com.jomurgel.pocketcasts.tunnel.TunnelBusyException
 import com.jomurgel.pocketcasts.tunnel.TunnelUnavailableException
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
@@ -122,6 +123,9 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: TunnelBusyException) {
+                // A second session would take the download's replies away from it.
+                TunnelTest.Failed("A tunnel download is running. Try again when it's finished.")
             } catch (e: TunnelUnavailableException) {
                 // Our own wording, never anything from the config.
                 TunnelTest.Failed("The tunnel didn't connect. ${e.message}")
