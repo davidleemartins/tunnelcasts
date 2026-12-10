@@ -10,12 +10,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
-import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.TunnelcastsGraph
 import com.jomurgel.pocketcasts.TOOL_NAME
 import com.jomurgel.pocketcasts.tunnel.ImportResult
 import com.jomurgel.pocketcasts.tunnel.Tunnel
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigSummary
+import com.jomurgel.pocketcasts.tunnel.TunnelUnavailableException
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -84,7 +85,7 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
     private val _confirmRemove = MutableStateFlow(false)
     val confirmRemove = _confirmRemove.asStateFlow()
 
-    val lastImport = AppGraph.lastTunnelImport
+    val lastImport = TunnelcastsGraph.lastTunnelImport
 
     private var testJob: Job? = null
 
@@ -97,7 +98,7 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
     fun refresh() {
         viewModelScope.launch {
             _summary.value = withContext(Dispatchers.IO) {
-                AppGraph.importTunnelUploadIfRunning()
+                TunnelcastsGraph.importTunnelUploadIfRunning()
                 store.summary()
             }
         }
@@ -121,6 +122,9 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: TunnelUnavailableException) {
+                // Our own wording, never anything from the config.
+                TunnelTest.Failed("The tunnel didn't connect. ${e.message}")
             } catch (e: Exception) {
                 // The class name only; messages can carry details from the network.
                 TunnelTest.Failed("The test didn't get through (${e::class.simpleName}).")
@@ -154,7 +158,7 @@ class TunnelScreen(sealedActivity: SealedLightActivity) :
     override val viewModelClass: Class<TunnelViewModel>
         get() = TunnelViewModel::class.java
 
-    override fun createViewModel() = TunnelViewModel(AppGraph.tunnelConfigStore(lightContext))
+    override fun createViewModel() = TunnelViewModel(TunnelcastsGraph.tunnelConfigStore(lightContext))
 
     @Composable
     override fun Content() {

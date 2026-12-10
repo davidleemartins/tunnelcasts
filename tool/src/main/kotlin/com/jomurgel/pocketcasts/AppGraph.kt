@@ -14,20 +14,14 @@ import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
 import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
-import com.jomurgel.pocketcasts.data.buildTunnelConfigStore
 import com.jomurgel.pocketcasts.data.sync.PocketCastsSyncBackend
 import com.jomurgel.pocketcasts.playback.PlaybackController
-import com.jomurgel.pocketcasts.tunnel.ImportResult
-import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.thelightphone.sdk.LightWork
 import com.thelightphone.sdk.SealedLightContext
 import com.thelightphone.sdk.buildDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -59,37 +53,6 @@ object AppGraph {
 
     @Volatile
     private var episodeState: EpisodeStateRepository? = null
-
-    @Volatile
-    private var tunnelStore: TunnelConfigStore? = null
-
-    private val _lastTunnelImport = MutableStateFlow<ImportResult?>(null)
-
-    /** The latest import of an uploaded tunnel config, for the Tunnel screen to report. */
-    val lastTunnelImport: StateFlow<ImportResult?> = _lastTunnelImport.asStateFlow()
-
-    fun tunnelConfigStore(context: SealedLightContext): TunnelConfigStore {
-        return tunnelStore ?: synchronized(this) {
-            tunnelStore ?: buildTunnelConfigStore(context).also { tunnelStore = it }
-        }
-    }
-
-    /**
-     * Reads, stores and deletes an uploaded tunnel config if one is waiting. Called whenever
-     * the tool has a context to do it with: when a screen opens, from the Tool Manager "Load
-     * config" job, and when Tool Manager reports new files while the tool is running.
-     */
-    fun importTunnelUpload(context: SealedLightContext): ImportResult =
-        importTunnelUpload(tunnelConfigStore(context))
-
-    /** As above, but only if the store was already set up in this process; null otherwise. */
-    fun importTunnelUploadIfRunning(): ImportResult? = tunnelStore?.let(::importTunnelUpload)
-
-    private fun importTunnelUpload(store: TunnelConfigStore): ImportResult {
-        val result = store.importWaiting()
-        if (result != ImportResult.NothingWaiting) _lastTunnelImport.value = result
-        return result
-    }
 
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
@@ -153,6 +116,7 @@ object AppGraph {
                 downloadsDir = File(context.filesDir, "episodes"),
                 isOnline = { context.connectivity.currentStatus.isConnected },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                tunnel = TunnelcastsGraph.tunnelDownloader(context), // Tunnelcasts: shows set to download through the tunnel
             ).also { downloads = it }
         }
     }

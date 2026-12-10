@@ -137,6 +137,24 @@ jobs:
             --url https://files.tunnel.test:8443/blob.bin --out "$WORK/cancel.bin" --after 5000000 | tee "$WORK/cancel.txt"
           echo "### Cancel: $(grep ^RESULT "$WORK/cancel.txt")" >> "$GITHUB_STEP_SUMMARY"
 
+      # The app's per-show routing, end to end. A tunnel show downloads through
+      # the tunnel; with no config, or a server that never answers, it fails
+      # with a message and writes nothing; a show with the setting off is left
+      # to the normal download.
+      - name: Per-show routing fails closed
+        run: |
+          export JAVA_OPTS="-Djavax.net.ssl.trustStore=$WORK/truststore.p12 -Djavax.net.ssl.trustStorePassword=testtrust -Djavax.net.ssl.trustStoreType=PKCS12"
+          H=ci/wg-harness/build/install/wg-harness/bin/wg-harness
+          URL=https://files.tunnel.test:8443/blob.bin
+          $H route --conf "$WORK/client.conf" --setting on --url $URL --out "$WORK/route.bin" --sha256 "$(cat "$WORK/blob.sha256")" | tee "$WORK/route-on.txt"
+          $H route --conf "$WORK/client.conf" --setting off --url $URL --out "$WORK/route-off.bin" | tee "$WORK/route-off.txt"
+          $H route --conf none --setting on --url $URL --out "$WORK/route-none.bin" --expect-fail "no tunnel config" | tee "$WORK/route-none.txt"
+          # Same keys, but pointed at a port where nothing answers.
+          sed 's/^Endpoint *=.*/Endpoint = 127.0.0.1:51999/' "$WORK/client.conf" > "$WORK/dead.conf"
+          $H route --conf "$WORK/dead.conf" --setting on --url $URL --out "$WORK/route-dead.bin" --expect-fail "didn't connect" | tee "$WORK/route-dead.txt"
+          rm -f "$WORK/dead.conf"
+          for f in on off none dead; do echo "### Routing ($f): $(grep ^RESULT "$WORK/route-$f.txt")" >> "$GITHUB_STEP_SUMMARY"; done
+
       # TLS is checked normally. Without the test CA, and with the right CA
       # but the wrong name, the download has to fail.
       - name: Certificate checks are not relaxed

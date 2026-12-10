@@ -4,7 +4,7 @@ Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it 
 
 I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
 
-Status: **Phase 3** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again; that's tested on the Android emulator in CI, not on a Light Phone III yet; no show downloads through the tunnel yet).
+Status: **Phase 4** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
 
 ## What needs protecting
 
@@ -46,15 +46,20 @@ All of the tunnel code is in `tool/src/main/kotlin/com/jomurgel/pocketcasts/tunn
 
 - **The upload is read, checked, encrypted and deleted.** `TunnelConfigStore.kt`, `TunnelConfigStore.importWaiting` reads every file in the upload folder (at most 16 KB each), parses it with `WgConfigParser`, and deletes each file whether it was good or not. If more than one is waiting, the last good one wins. A bad file is rejected with the parser's error, which never contains a value from the file. If the upload can't be deleted, the tool says so on the Tunnel screen.
 - **The stored copy is encrypted with a Keystore key.** `TunnelConfigStorage.kt`, `AndroidKeystoreConfigKey` makes a 256-bit AES key in the Android Keystore for GCM only, with random IVs enforced by the Keystore. `TunnelConfigStore.importWaiting` (through `seal` and `writeAtomically`) writes `config.tcc` as a fresh IV plus the encrypted config, the upload time and the endpoint host, and authenticates a fixed label with it so a file from somewhere else won't be accepted. The file is written to a temporary name first and then renamed, so a crash can't leave half a config. If the Keystore fails, the config isn't stored any other way: the upload is still deleted and the screen says the Keystore failed.
-- **Not in Light's backups.** Light only backs up Tool Manager folders that a tool marks as backed up, and only inside `files/shared`. `ToolEntryPoint.kt`, `getToolManagerManifest` marks the "Tunnel config" folder `canBeBackedUp = false`, and the stored config is outside `files/shared`. A tool can't change Android's own backup setting, which belongs to LightOS. Even if Android's backup copied `config.tcc`, it's useless without the Keystore key, which never leaves the phone.
-- **The screen shows only what's safe.** `TunnelScreen.kt` shows whether a config is loaded, when it was uploaded and the endpoint host name. `TunnelConfigStore.summary` returns only those two things. Errors show an exception's class name, never its message.
+- **Not in Light's backups.** Light only backs up Tool Manager folders that a tool marks as backed up, and only inside `files/shared`. `TunnelcastsToolManager.kt`, `tunnelcastsToolManagerManifest` marks the "Tunnel config" folder `canBeBackedUp = false`, and the stored config is outside `files/shared`. A tool can't change Android's own backup setting, which belongs to LightOS. Even if Android's backup copied `config.tcc`, it's useless without the Keystore key, which never leaves the phone.
+- **The screen shows only what's safe.** `TunnelScreen.kt` shows whether a config is loaded, when it was uploaded and the endpoint host name. `TunnelConfigStore.summary` returns only those two things. Errors are in the tool's own words (for example "The VPN server didn't answer"), or an exception's class name, never an exception's message from the network.
 - **Test tunnel.** `TunnelViewModel.testTunnel` decrypts the config, asks ipinfo.io through the tunnel for the country, city and IP, and wipes the decrypted config afterwards.
 - **Remove config.** `TunnelConfigStore.remove` deletes `config.tcc`, its temporary file, any waiting upload and the Keystore key. It takes two taps on the Tunnel screen. CI checks that putting the old encrypted file back afterwards doesn't bring the config back, because its key is gone.
 - **Nothing in the logs.** The import job's messages say what happened ("Config loaded", "Rejected: …"), never what was in the file.
 
-Still to come:
+Per-show downloads (Phase 4):
 
-- Fail closed: a show set to use the tunnel never quietly downloads over the normal connection instead. (Phase 4)
+- **Off by default, per show.** A show's episode list has "Download through tunnel" under Sort. `TunnelShows.kt` keeps the setting in the tool's own settings store, and only stores shows that are switched on. The setting isn't secret and the config is never kept there.
+- **Fail closed.** `DownloadManager.process` hands every download to `TunnelDownloader.downloadIfTunneled` first. That returns "not mine" only after it has read the show's setting and found it off. For a tunnel show there is no direct route in `TunnelDownloader.kt` at all: if no config is loaded, the stored config can't be opened, the setting can't be read, the tunnel doesn't connect, or the download through it stops, the episode is marked failed and nothing is fetched any other way. CI checks this both in unit tests (with a normal download source that would record any direct request) and against a real WireGuard peer.
+- **A clear message.** The reason is saved per episode and shown on the episode's screen, for example "Tunnel download failed: no tunnel config is loaded." Messages are the tool's own wording plus an HTTP status code at most; nothing from the config goes in them.
+- **The config is opened only for the download.** Each tunnel download decrypts the config, uses it for that one WireGuard session and wipes it when the download ends, succeeds or not.
+- **Pocket Casts never goes through the tunnel.** Sign-in, sync and every other Pocket Casts request use Slowcast's own client, which never touches the tunnel. The tunnel's client sends no Pocket Casts token or cookie, only the same User-Agent the normal downloads send. As a second guard, `TunnelDownloader.checkAddress` refuses to send anything on a Pocket Casts domain through the tunnel, and that episode fails instead.
+- **Redirects** from the episode's address are followed inside the tunnel, as before.
 
 ## What isn't protected
 
@@ -66,6 +71,9 @@ I'd rather know the gaps than pretend there aren't any.
 - **The VPN provider sees the tunneled traffic.** Everything that goes through the tunnel is visible to the provider once it leaves their server: which audio host the phone is downloading from and how much. For an HTTPS download that's about all they see; for a plain HTTP one they'd see the whole file.
 - **The VPN provider answers the tunnel's DNS.** The DNS server in a provider's config is usually the provider's own, so they see the names looked up through the tunnel. That's the same as their seeing the traffic.
 - **The endpoint hostname is looked up on the normal connection.** Before the tunnel exists, the phone asks its normal DNS where the VPN server is. The ISP, or whoever runs that DNS, can see that the phone is connecting to that provider.
+- **Streaming a tunnel show isn't tunneled.** Only downloads go through the tunnel. If you play a tunnel show's episode that isn't downloaded, it streams over the normal connection, as in Slowcast. The episode screen says so. Download first if that matters to you.
+- **Earlier downloads stay as they were.** Episodes downloaded before you switched a show to the tunnel came over the normal connection. Delete and download them again to get them through the tunnel.
+- **The route is decided when a download starts.** Switching a show on or off doesn't change a download that's already running.
 - **Light's dev signing key is public.** The APK this repo builds by default is signed with the dev key that ships in the Light SDK. Anyone can sign an APK with that key, so allowing it in Tool Manager's Developer Keys lets any APK signed with it install as if Light approved it. Sign real installs with your own key.
 
 ## Uploading the config safely
@@ -106,6 +114,10 @@ Built, but only tested on the emulator so far.
 | Tunnel screen shows the config, Test tunnel shows country, city and IP | Emulator in CI | Passes (Config loaded, server host and upload time shown; Test tunnel showed country, city and IP through the throwaway peer) |
 | Remove config leaves nothing, and the old file can't be read back | Emulator in CI | Passes (no files left in either folder; the saved encrypted copy put back after removal didn't open) |
 | No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | Passes (about 140 KB of logcat, no key as base64, raw or hex) |
+| Per-show routing: tunnel shows through the tunnel, other shows unchanged, fail closed with a message, Pocket Casts addresses refused, config wiped after use | Unit tests (`TunnelDownloaderTest`, `TunnelDownloadManagerTest`) | Passes |
+| Per-show setting is off by default and kept per show | Unit tests (`TunnelShowsTest`, `TunnelcastsControlsTest`) | Passes |
+| Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | Passes (setting on: downloaded through the tunnel in 2.57 s, hash matches; setting off: left to the normal download; no config: failed with the "no tunnel config" message; server that doesn't answer: failed after 20.5 s with the "didn't connect" message; no data written in either failure) |
+| The setting and the failure message on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
 | Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |

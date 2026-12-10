@@ -195,6 +195,7 @@ class EpisodeListScreen(
                 )
 
                 ListControl("SORT: ${uiState.sort.label}") { viewModel.cycleSort() }
+                TunnelShowToggle(com.jomurgel.pocketcasts.TunnelcastsGraph.tunnelShows(lightContext), podcastUuid) // Tunnelcasts
 
                 if (uiState.archivedCount > 0 || uiState.showArchived) {
                     ListControl(

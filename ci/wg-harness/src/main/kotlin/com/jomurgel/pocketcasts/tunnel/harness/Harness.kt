@@ -2,6 +2,8 @@ package com.jomurgel.pocketcasts.tunnel.harness
 
 import com.jomurgel.pocketcasts.tunnel.Ipv4
 import com.jomurgel.pocketcasts.tunnel.Tunnel
+import com.jomurgel.pocketcasts.tunnel.TunnelDownloadException
+import com.jomurgel.pocketcasts.tunnel.TunnelDownloader
 import com.jomurgel.pocketcasts.tunnel.WgConfigParser
 import com.jomurgel.pocketcasts.tunnel.WgTunnel
 import kotlinx.coroutines.CancellationException
@@ -32,6 +34,12 @@ import kotlin.system.exitProcess
  *   cancel --conf FILE --url URL --out FILE --after BYTES
  *       Starts a download, cancels it after BYTES, and checks it stopped
  *       promptly and left the file short.
+ *
+ *   route --conf FILE|none --setting on|off --url URL --out FILE [--sha256 HEX] [--expect-fail TEXT]
+ *       Runs the app's per-show routing (TunnelDownloader) for one episode.
+ *       With the setting on it must download through the tunnel, or, with
+ *       --expect-fail, fail with a message containing TEXT and write nothing.
+ *       With it off it must leave the download alone. "none" means no config.
  */
 fun main(args: Array<String>) {
     val opts = args.drop(1).chunked(2).associate { it[0].removePrefix("--") to it.getOrElse(1) { "" } }
@@ -40,8 +48,9 @@ fun main(args: Array<String>) {
         "fetch" -> fetch(opts)
         "probe" -> probe(opts)
         "cancel" -> cancel(opts)
+        "route" -> route(opts)
         else -> {
-            System.err.println("usage: ping|fetch|probe|cancel (see Harness.kt)")
+            System.err.println("usage: ping|fetch|probe|cancel|route (see Harness.kt)")
             2
         }
     }
@@ -138,6 +147,47 @@ private fun fetch(opts: Map<String, String>): Int {
         println("FAIL: hash mismatch")
         return 1
     }
+    return 0
+}
+
+private fun route(opts: Map<String, String>): Int {
+    val conf = opts.getValue("conf")
+    val out = File(opts.getValue("out"))
+    out.delete()
+    var recorded: String? = null
+    val downloader = TunnelDownloader(
+        isTunneled = { opts.getValue("setting") == "on" },
+        loadConfig = { if (conf == "none") null else WgConfigParser.parse(File(conf).readText()) },
+        recordFailure = { _, message -> recorded = message },
+        userAgent = "wg-harness",
+    )
+    val expectFail = opts["expect-fail"]
+    val started = System.nanoTime()
+    val outcome = runBlocking {
+        try {
+            if (downloader.downloadIfTunneled("episode", "show", opts.getValue("url"), out)) "tunnel" else "direct"
+        } catch (e: TunnelDownloadException) {
+            "failed: ${e.message}"
+        }
+    }
+    val seconds = (System.nanoTime() - started) / 1e9
+    println("RESULT route=$outcome seconds=${"%.2f".format(seconds)}")
+    when {
+        opts["setting"] == "off" -> {
+            if (outcome != "direct" || out.exists()) return fail("expected the download to be left alone")
+        }
+        expectFail != null -> {
+            if (!outcome.startsWith("failed: ") || !outcome.contains(expectFail)) return fail("expected a failure about \"$expectFail\"")
+            if (recorded != outcome.removePrefix("failed: ")) return fail("the episode's message wasn't recorded")
+            if (out.exists() && out.length() > 0) return fail("a failed download left data behind")
+        }
+        else -> {
+            if (outcome != "tunnel") return fail("expected a download through the tunnel")
+            val expected = opts["sha256"]
+            if (expected != null && !expected.equals(sha256(out), ignoreCase = true)) return fail("hash mismatch")
+        }
+    }
+    println("OK")
     return 0
 }
 

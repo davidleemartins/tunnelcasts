@@ -40,10 +40,12 @@ object Tunnel {
         url: String,
         outFile: File,
         log: (String) -> Unit = {},
+        userAgent: String? = null,
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
     ): Long = withSession(config, log) { session ->
-        session.client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+        val request = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
+        session.client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw TunnelHttpException(response.code)
             val body = response.body
             val total = body.contentLength().takeIf { it >= 0 }
             var written = 0L
@@ -74,7 +76,16 @@ object Tunnel {
             val session = TunnelSession(config, log)
             cont.invokeOnCancellation { session.close() }
             Thread({
-                val result = runCatching { session.use { it.start(); block(it) } }
+                val result = runCatching {
+                    session.use {
+                        try {
+                            it.start()
+                        } catch (e: IOException) {
+                            throw TunnelUnavailableException(e)
+                        }
+                        block(it)
+                    }
+                }
                 // After a cancel the continuation is already finished and these are ignored.
                 result.onSuccess { cont.resume(it) }.onFailure { cont.resumeWithException(it) }
             }, "tunnel-session").apply {
@@ -83,6 +94,22 @@ object Tunnel {
             }
         }
 }
+
+/** The WireGuard session didn't come up: the server didn't answer, or its name didn't resolve. */
+class TunnelUnavailableException(cause: IOException) : IOException(
+    when (cause) {
+        is java.net.SocketTimeoutException -> "The VPN server didn't answer."
+        else -> if (cause.message?.startsWith("Couldn't look up") == true) {
+            "Couldn't look up the VPN server's address."
+        } else {
+            "The tunnel didn't start (${cause::class.simpleName})."
+        }
+    },
+    cause,
+)
+
+/** The server answered through the tunnel, but not with the file. */
+class TunnelHttpException(val code: Int) : IOException("HTTP $code")
 
 /** One WireGuard session with its own TCP/IP stack, DNS and OkHttp client. */
 internal class TunnelSession(config: WgConfig, private val log: (String) -> Unit = {}) : Closeable {
