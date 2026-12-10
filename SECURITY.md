@@ -118,15 +118,15 @@ Built, but only tested on the emulator so far.
 | Config parser rejects bad input without echoing keys | Unit tests (`WgConfigTest`) | Passes |
 | Crypto primitives match published test vectors (RFC 7693, RFC 8439, RFC 7748, XChaCha20 draft) | Unit tests (`WgCryptoTest`) | Passes |
 | The reused packet cipher matches the one-shot one byte for byte, rejects tampering, and no longer has the key once wiped | Unit tests (`WgCryptoTest`) | Passes |
-| Encryption and decryption speed for full-size packets | CI (`wireguard` job, `crypto` harness command) | Passed: about 1,208 Mbit/s to encrypt and 812 Mbit/s to decrypt (1,155 and 781 with a new cipher per packet) |
+| Encryption and decryption speed for full-size packets | CI (`wireguard` job, `crypto` harness command) | Passed: about 1,901 Mbit/s to encrypt and 1,314 Mbit/s to decrypt (1,844 and 1,307 with a new cipher per packet) |
 | Handshake, preshared key, cookie replies, forged responses, replay window | Unit tests (`WgHandshakeTest`) | Passes |
 | Handshake and data with a real WireGuard peer, including a run past three minutes for rekeying | CI (`wireguard` job) | Passes (kernel WireGuard peer: 250 of 250 pings over 3 handshakes) |
 | TCP over a simulated link with loss, duplication, corruption and reordering; every byte checked | Unit tests (`TcpOverLossyLinkTest`) | Passes |
 | SACK: agreed only when the server offers it, a block starts right after a lost segment and never covers it, duplicates come back as D-SACK | Unit tests (`TcpOverLossyLinkTest`, with a test server that reads SACK) | Passes |
 | DNS queries and answers, including bad and empty answers | Unit tests (`TunnelDnsTest`) | Passes |
-| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | Passed: 52,428,800 bytes in 2.62 s (about 160 Mbit/s), hash matches |
-| Same download over a lossy link (netem: 40 ms delay, 1% loss) | CI (`wireguard` job) | Passed: 103.39 s (about 4.1 Mbit/s) |
-| Same download over a rough link (netem: 40 ms delay, 15 ms jitter that also reorders packets, 2% loss) | CI (`wireguard` job) | Passed: 197.82 s (about 2.1 Mbit/s) |
+| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | Passed: 52,428,800 bytes in 1.98 s (about 212 Mbit/s), hash matches |
+| Same download over a lossy link (netem: 40 ms delay, 1% loss) | CI (`wireguard` job) | Passed: 94.82 s (about 4.4 Mbit/s) |
+| Same download over a rough link (netem: 40 ms delay, 15 ms jitter that also reorders packets, 2% loss) | CI (`wireguard` job) | Passed: 196.04 s (about 2.1 Mbit/s) |
 | HTTP to HTTPS redirect stays in the tunnel | CI (`wireguard` job) | Passes (1.84 s, hash matches) |
 | Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 7 ms after the cancel, at about 5 MB) |
 | HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
@@ -145,9 +145,9 @@ Built, but only tested on the emulator so far.
 | The redirect chain the ad check reads, from a real HTTP to HTTPS redirect through the tunnel | CI (`wireguard` job) | Passes (final address first: the HTTPS address, then the HTTP one it was redirected from) |
 | The ad check's lookup goes through the tunnel, wipes the config after, and isn't made with no config | Unit tests (`TunnelResumeTest`) | Passes |
 | Resume: carries on with a strong ETag or Last-Modified, starts over when the file changed, there's no validator or the server sends the wrong part, a short file counts as broken, gives up after three tries, doesn't retry a 404, a tunnel that never came up, or a certificate or host name problem | Unit tests (`TunnelResumeTest`) | Passes |
-| A download whose tunnel session is closed at about 20 MB carries on in a new session and matches | CI (`wireguard` job, `resume` harness command) | Pending CI |
-| Test tunnel during a download: turned away, download untouched | Unit tests (`TunnelResumeTest`) and CI (`wireguard` job, `overlap` harness command) | Pending CI |
-| Fuzz tests: config parser, IP and TCP layer, TCP mid-download, DNS reader, handshake, small readers | Unit tests (`FuzzTest`, 20,000 rounds in CI) | Pending CI |
+| A download whose tunnel session is closed at about 20 MB carries on in a new session and matches | CI (`wireguard` job, `resume` harness command) | Passes (broke at 19,680 KiB, carried on from there in a second session, 50 MiB in 2.10 s, hash matches) |
+| Test tunnel during a download: turned away, download untouched | Unit tests (`TunnelResumeTest`) and CI (`wireguard` job, `overlap` harness command) | Passes (turned away at once; the download finished in 1.62 s with no resumes and the hash matches). For comparison, CI also runs it without the guard: the second session got its answer, but the download stalled until a new handshake and took 30.36 s instead of about 2. It still finished and matched. |
+| Fuzz tests: config parser, IP and TCP layer, TCP mid-download, DNS reader, handshake, small readers | Unit tests (`FuzzTest`, 20,000 rounds in CI) | Passes |
 | Spreaker's real answer and redirect chain, and `MediaMetadataRetriever` on LightOS | A real Light Phone III (this project's CI can't reach Spreaker) | Needs the real phone |
 | The setting, the failure message, the player's note and the ad check marks on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
