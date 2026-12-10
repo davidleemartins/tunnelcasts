@@ -4,7 +4,7 @@ Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it 
 
 I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
 
-Status: **Phase 5** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it and never stream. After each of their downloads it checks whether ads were added by comparing the file's length with the length the host lists. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
+Status: **Phase 5, plus a speed pass** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it and never stream. After each of their downloads it checks whether ads were added by comparing the file's length with the length the host lists. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
 
 ## What needs protecting
 
@@ -34,7 +34,7 @@ All of the tunnel code is in `tool/src/main/kotlin/com/jomurgel/pocketcasts/tunn
 
 - **Config errors never show key material.** `WgConfig.kt`, `WgConfigParser.parse`: every error names the line number and the setting, never its value. If a file is rejected after a key was already decoded, the decoded bytes are zeroed before the error goes up. Files over 16 KB are refused without being parsed.
 - **The config never prints its keys.** `WgConfig.kt`, `WgConfig.toString` shows the address, DNS and endpoint and says the keys are redacted. Keys are kept as byte arrays, not strings, so they can be zeroed.
-- **Keys are wiped when the tunnel closes.** `WgTunnel.kt`, `WgTunnel.close` zeroes the session keys, any handshake in progress, the cookie state and the tunnel's own copy of the config. `WgHandshake.wipe` zeroes the handshake's ephemeral key and chaining key as soon as a handshake finishes. Caveat: the JVM can leave copies of arrays behind when it moves memory around, and Bouncy Castle keeps its own copy of a key inside the cipher while it's in use, so this narrows the window rather than guaranteeing nothing is left in RAM.
+- **Keys are wiped when the tunnel closes.** `WgTunnel.kt`, `WgTunnel.close` zeroes the session keys, any handshake in progress, the cookie state and the tunnel's own copy of the config. `WgHandshake.wipe` zeroes the handshake's ephemeral key and chaining key as soon as a handshake finishes. Each session keeps one cipher per direction for its packets (`WgPacketCipher` in `WgCrypto.kt`), and Bouncy Castle keeps a copy of the key inside it, so `WgKeypair.wipe` re-keys both ciphers with zeros when the keys are zeroed. Caveat: the JVM can leave copies of arrays behind when it moves memory around, so this narrows the window rather than guaranteeing nothing is left in RAM.
 - **Only the real server's packets get in.** `WgHandshake.consumeResponse` checks the response's MAC and AEAD tag before using anything in it, and a forged response can't spoil the real one. `WgTunnel.onData` drops any packet that doesn't decrypt, is a replay (`WgReplayWindow.accept`), uses keys older than three minutes, or comes from an address outside the config's `AllowedIPs`.
 - **Keys are renewed every two minutes.** `WgTunnel.sendWith` and `WgTunnel.onTick` start a new handshake at 120 seconds, and keys older than 180 seconds are refused, as WireGuard requires.
 - **Packets inside the tunnel are checked too.** `NetStack.kt`, `NetStack.deliver` drops anything that isn't addressed to the tunnel's own address, is a fragment, or has a bad IP, TCP or UDP checksum, and a TCP packet has to match a connection the tunnel opened (`TcpConnection.onSegment` also checks sequence numbers before it accepts a reset, as RFC 5961 says).
@@ -42,6 +42,7 @@ All of the tunnel code is in `tool/src/main/kotlin/com/jomurgel/pocketcasts/tunn
 - **HTTPS is checked normally.** `Tunnel.kt`, `TunnelSession` gives OkHttp a socket factory (`TunnelSocket.kt`) and the tunnel's DNS, and nothing else. TLS, certificate checks and host name checks are OkHttp's and Android's own, unchanged. CI checks that a download fails with an unknown certificate and with the wrong host name.
 - **Redirects stay inside the tunnel.** A redirect is followed by the same OkHttp client, so it uses the same tunnel sockets and DNS. A redirect can't fall back to the normal connection.
 - **Stopping a download closes the tunnel.** `Tunnel.withSession`: cancelling the download closes its sockets, the WireGuard session and wipes the keys it held. CI checks that it stops within a moment.
+- **The speed work adds no new way in or out.** Selective acknowledgements (SACK, `TcpConnection.sackBlocks`) only change what our ACKs say about which data arrived, and only when the server offers SACK too. The receive window is now always 2 MiB, so up to 2 MiB of a download can sit unread in memory, as it already could on a phone that gave the tunnel a large UDP buffer. The log line at start-up gives the window and the UDP buffer size, nothing else.
 - **Nothing in the logs.** The tunnel's log lines are counts, timings and exception class names. No key, packet contents or exception message goes in a log line.
 
 - **The upload is read, checked, encrypted and deleted.** `TunnelConfigStore.kt`, `TunnelConfigStore.importWaiting` reads every file in the upload folder (at most 16 KB each), parses it with `WgConfigParser`, and deletes each file whether it was good or not. If more than one is waiting, the last good one wins. A bad file is rejected with the parser's error, which never contains a value from the file. If the upload can't be deleted, the tool says so on the Tunnel screen.
@@ -108,12 +109,16 @@ Built, but only tested on the emulator so far.
 | --- | --- | --- |
 | Config parser rejects bad input without echoing keys | Unit tests (`WgConfigTest`) | Passes |
 | Crypto primitives match published test vectors (RFC 7693, RFC 8439, RFC 7748, XChaCha20 draft) | Unit tests (`WgCryptoTest`) | Passes |
+| The reused packet cipher matches the one-shot one byte for byte, rejects tampering, and no longer has the key once wiped | Unit tests (`WgCryptoTest`) | Passes |
+| Encryption and decryption speed for full-size packets | CI (`wireguard` job, `crypto` harness command) | CRYPTO_RESULT |
 | Handshake, preshared key, cookie replies, forged responses, replay window | Unit tests (`WgHandshakeTest`) | Passes |
 | Handshake and data with a real WireGuard peer, including a run past three minutes for rekeying | CI (`wireguard` job) | Passes (kernel WireGuard peer: 250 of 250 pings over 3 handshakes) |
 | TCP over a simulated link with loss, duplication, corruption and reordering; every byte checked | Unit tests (`TcpOverLossyLinkTest`) | Passes |
+| SACK: agreed only when the server offers it, a block starts right after a lost segment and never covers it, duplicates come back as D-SACK | Unit tests (`TcpOverLossyLinkTest`, with a test server that reads SACK) | Passes |
 | DNS queries and answers, including bad and empty answers | Unit tests (`TunnelDnsTest`) | Passes |
-| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | Passes (52,428,800 bytes in 2.07 s, about 202 Mbit/s, hash matches) |
-| Same download over a lossy link (netem: delay, loss, reordering) | CI (`wireguard` job) | Passes, but slow (40 ms delay, 2% loss, 5% reordering: 362 s, about 1.2 Mbit/s, hash matches) |
+| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | CLEAN_RESULT |
+| Same download over a lossy link (netem: 40 ms delay, 1% loss) | CI (`wireguard` job) | LOSSY_RESULT |
+| Same download over a rough link (netem: 40 ms delay, 15 ms jitter that also reorders packets, 2% loss) | CI (`wireguard` job) | ROUGH_RESULT |
 | HTTP to HTTPS redirect stays in the tunnel | CI (`wireguard` job) | Passes (2.10 s, hash matches) |
 | Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 9 ms after the cancel, at about 5 MB) |
 | HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
