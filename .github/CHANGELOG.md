@@ -14,6 +14,7 @@ A redesign. Every screen is rebuilt from new comps, so it reads less like a list
 - The player has a seek bar you can drag, and the sleep timer is a list you pick from instead of a button you tap through
 - Settings are grouped, with a default playback speed for new episodes. Clearing downloads and signing out take a second tap.
 - Streaming on mobile data asks first. One yes covers the rest of the session, or pick "don't ask again". Downloading is always up to you and works on any connection.
+- While an episode plays, your place goes to Pocket Casts every five minutes and whenever you pause or move to another episode, instead of every 15 seconds. Your other devices can be a few minutes behind while you listen, and the phone's radio gets to rest.
 - Show artwork, off by default. Turn it on and covers come in over Wi-Fi only, converted to black and white or gray to suit the screen, with small and large grid views for Podcasts. Shows without a cover get their initials on a pattern. About 6 MB for 115 shows, and Settings can clear it.
 
 Known limits: podcast sorting runs each order its natural way only (newest first, A to Z, most recently added), so a reversed order from 0.2.x is dropped. Marking a big show all played syncs one episode at a time in the background, so the web can take a few minutes to catch up.

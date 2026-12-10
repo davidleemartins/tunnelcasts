@@ -7,12 +7,16 @@ I've used Pocket Casts for years, and the one thing keeping a smartphone in my p
 So this is a tool for the Light Phone III that signs into your Pocket Casts account and picks up where your other devices left off. It's called Slowcast now (it started out called Pocket Casts, which wasn't my name to use).
 
 <p>
-  <img src="screenshots/library.png" alt="The library screen listing subscribed podcasts by name, with a dot on shows whose newest episode hasn't been started" width="320">
-  <img src="screenshots/player.png" alt="The Now Playing screen streaming an episode, with Up Next, the sleep timer and playback speed" width="320">
+  <img src="screenshots/home.png" alt="Home: Podcasts with 101 new, In progress, Starred, Downloads and Up Next, each with its count, and the episode playing in a bar along the bottom" width="320">
+  <img src="screenshots/player.png" alt="The player: a grayscale cover over the episode and show names, a seek bar with the time played and left, skip back, play and skip forward, and speed, sleep and more along the bottom" width="320">
 </p>
 <p>
-  <img src="screenshots/episodes.png" alt="A show's episode list sorted by name, with its archived episodes hidden" width="320">
-  <img src="screenshots/episode.png" alt="An episode's actions: play now, play next, play last, mark played, archive, star and download" width="320">
+  <img src="screenshots/show.png" alt="A show's screen: its cover, name, host and episode counts, then its episodes newest first, each with its date, length and a play button" width="320">
+  <img src="screenshots/episode.png" alt="An episode's screen: the cover, date, title and show, PLAY, UP NEXT, PLAYED and STAR buttons, and the start of its show notes" width="320">
+</p>
+<p>
+  <img src="screenshots/grid.png" alt="The podcasts as a small grid of grayscale covers, with a dot on shows whose newest episode hasn't been started" width="320">
+  <img src="screenshots/upnext.png" alt="Up Next: the episode playing with its progress, then three numbered episodes to come and the time they add up to" width="320">
 </p>
 
 **This is unofficial.** Slowcast isn't made by, endorsed by, or affiliated with Pocket Casts or Automattic, and you need a Pocket Casts account to use it. It talks to the same API their own apps use, which is undocumented and could change or close whenever they like. If that happens, this tool breaks until someone (probably me) fixes it.
