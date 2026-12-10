@@ -37,6 +37,9 @@ wait_boot() {
   sleep 5
 }
 runas() { adb shell run-as "$PKG" "$@"; }
+# Write stdin to a file as the tool's own user. adb joins its arguments into one
+# command line, so the inner command is quoted as a single string here.
+runas_write() { adb exec-in "run-as $PKG sh -c 'mkdir -p $(dirname "$1") && cat > $1'"; }
 fail() { echo "FAIL: $*"; shot failure; $UI texts || true; exit 1; }
 
 step "Image"
@@ -86,10 +89,7 @@ LOGCAT=$!
 
 step "Upload the config into the tool's Tool Manager folder"
 # On the phone Tool Manager writes here; run-as writes the same file as the tool's own user.
-adb push "$CONF" /data/local/tmp/upload.conf >/dev/null
-adb shell chmod 644 /data/local/tmp/upload.conf
-runas sh -c 'mkdir -p files/shared/tunnel-config && cp /data/local/tmp/upload.conf files/shared/tunnel-config/vpn.conf'
-adb shell rm /data/local/tmp/upload.conf
+runas_write files/shared/tunnel-config/vpn.conf < "$CONF"
 runas ls -l files/shared/tunnel-config
 
 step "Open Tunnelcasts"
@@ -149,10 +149,7 @@ sleep 2
 [ -z "$(runas ls files/shared/tunnel-config 2>/dev/null | tr -d '\r')" ] || fail "files left in the upload folder"
 
 step "The old encrypted file is useless once its key is gone"
-adb push "$OUT/.stored-copy" /data/local/tmp/old.tcc >/dev/null
-adb shell chmod 644 /data/local/tmp/old.tcc
-runas sh -c 'mkdir -p files/tunnel && cp /data/local/tmp/old.tcc files/tunnel/config.tcc'
-adb shell rm /data/local/tmp/old.tcc
+runas_write files/tunnel/config.tcc < "$OUT/.stored-copy"
 rm "$OUT/.stored-copy"
 $UI tap "CHECK FOR UPLOAD"
 sleep 3
