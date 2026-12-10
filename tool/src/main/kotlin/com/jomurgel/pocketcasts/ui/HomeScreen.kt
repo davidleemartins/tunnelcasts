@@ -35,11 +35,12 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -74,41 +75,49 @@ class HomeViewModel(
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, IndexValue(""))
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, WhileShown, IndexValue(""))
 
     val libraryEmpty: StateFlow<Boolean> = libraryRepository.podcasts
         .map { it.isEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     val inProgress: StateFlow<IndexValue> = libraryRepository.inProgressCount
         .map { IndexValue(it.toString()) }
-        .stateIn(viewModelScope, SharingStarted.Lazily, IndexValue(""))
+        .stateIn(viewModelScope, WhileShown, IndexValue(""))
 
     val starred: StateFlow<IndexValue> = libraryRepository.starredCount
         .map { IndexValue(it.toString()) }
-        .stateIn(viewModelScope, SharingStarted.Lazily, IndexValue(""))
+        .stateIn(viewModelScope, WhileShown, IndexValue(""))
 
     val downloads: StateFlow<IndexValue> = downloadManager.downloads
         .map { list -> downloadsValue(list.sumOf { it.bytes }) }
-        .stateIn(viewModelScope, SharingStarted.Lazily, IndexValue(""))
+        .stateIn(viewModelScope, WhileShown, IndexValue(""))
 
     val upNext: StateFlow<IndexValue> = upNextQueue.queue
         .flatMapLatest { queue ->
             libraryRepository.observeEpisodes(queue.map { it.episodeUuid })
                 .map { episodes -> upNextValue(queue, episodes.associateBy { it.uuid }) }
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, IndexValue(""))
+        .stateIn(viewModelScope, WhileShown, IndexValue(""))
 
     private var refreshedThisSession = false
     private var lastQueueSyncMs = 0L
 
-    /** Re-sync the queue whenever Home comes back on screen (throttled). */
+    /**
+     * Re-sync the queue whenever Home comes back on screen (throttled). A
+     * refresh that failed, say on a launch with no connection, gets another
+     * go too, so its error doesn't sit on Home for the rest of the session.
+     */
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
         val now = System.currentTimeMillis()
         if (now - lastQueueSyncMs < 30_000) return
         lastQueueSyncMs = now
         viewModelScope.launch { upNextQueue.sync() }
+        if (libraryRepository.refreshState.value is RefreshState.Failed) {
+            viewModelScope.launch { libraryRepository.refresh() }
+        }
     }
 
     init {

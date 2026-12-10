@@ -4,8 +4,10 @@ import android.database.sqlite.SQLiteException
 import com.jomurgel.pocketcasts.data.db.ShowNotesDao
 import com.jomurgel.pocketcasts.data.db.ShowNotesEntity
 import com.jomurgel.pocketcasts.data.sync.SyncException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -66,6 +68,8 @@ class ShowNotesRepository(
         }
         emit(showNotesOf(blocks))
     }
+        // Parsing and decoding stay off the main thread; notes can run to tens of KB.
+        .flowOn(Dispatchers.Default)
 }
 
 private fun showNotesOf(blocks: List<NoteBlock>): ShowNotes =
@@ -89,8 +93,11 @@ private fun savedBlocks(text: String): List<NoteBlock> {
 
 private const val MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000L
 
-private val DROPPED = Regex("<(script|style)\\b[^>]*>.*?</\\1\\s*>|<!--.*?-->", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-private val TAG = Regex("<(/?)([a-zA-Z][a-zA-Z0-9]*)\\b[^>]*>")
+/** Longer notes are cut here: a feed's notes are the publisher's, and nobody reads past this on a phone. */
+private const val MAX_HTML_CHARS = 128_000
+
+/** Elements dropped with everything inside them. */
+private val SKIPPED = setOf("script", "style")
 private val ENTITY = Regex("&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);")
 private val WHITESPACE = Regex("[\\s\\u00A0]+")
 private val BLANK_LINES = Regex("\\n[ \\t]*\\n\\s*")
@@ -116,8 +123,72 @@ private val NAMED_ENTITIES = mapOf(
  * plain text, where a blank line starts a paragraph and a newline is a break.
  */
 fun showNotesBlocks(html: String): List<NoteBlock> {
-    val source = html.replace(DROPPED, "")
-    return if (TAG.containsMatchIn(source)) NotesBuilder().apply { read(source) }.blocks else plainBlocks(source)
+    val tokens = tokenize(html.take(MAX_HTML_CHARS))
+    if (tokens.none { it is Token.Tag }) return plainBlocks(tokens.joinToString("") { (it as Token.Text).text })
+    return NotesBuilder().apply { tokens.forEach(::read); finish() }.blocks
+}
+
+private sealed interface Token {
+    data class Text(val text: String) : Token
+    data class Tag(val name: String, val closing: Boolean) : Token
+}
+
+/**
+ * Splits HTML into text and tags in one pass. Nothing is ever scanned twice,
+ * so hostile input (thousands of "<a" that never close) costs as much as any
+ * other text of its length. A "<" that doesn't start a tag is text; comments,
+ * scripts and styles are dropped, up to their end or the end of the notes.
+ */
+private fun tokenize(html: String): List<Token> {
+    val tokens = mutableListOf<Token>()
+    val text = StringBuilder()
+    fun flushText() {
+        if (text.isNotEmpty()) tokens += Token.Text(text.toString())
+        text.clear()
+    }
+    var i = 0
+    val n = html.length
+    while (i < n) {
+        val lt = html.indexOf('<', i)
+        if (lt < 0) {
+            text.append(html, i, n)
+            break
+        }
+        text.append(html, i, lt)
+        if (html.startsWith("<!--", lt)) {
+            val end = html.indexOf("-->", lt + 4)
+            i = if (end < 0) n else end + 3
+            continue
+        }
+        // The tag runs to the next ">", unless another "<" comes first: then this one was just text.
+        var end = lt + 1
+        while (end < n && html[end] != '>' && html[end] != '<') end++
+        if (end >= n || html[end] == '<') {
+            text.append(html, lt, end)
+            i = end
+            continue
+        }
+        val closing = html.getOrNull(lt + 1) == '/'
+        val nameStart = if (closing) lt + 2 else lt + 1
+        var nameEnd = nameStart
+        while (nameEnd < end && html[nameEnd].isLetterOrDigit()) nameEnd++
+        if (nameEnd == nameStart || !html[nameStart].isLetter()) {
+            text.append(html, lt, end + 1)
+            i = end + 1
+            continue
+        }
+        val name = html.substring(nameStart, nameEnd).lowercase()
+        i = end + 1
+        if (!closing && name in SKIPPED) {
+            val close = html.indexOf("</$name", i, ignoreCase = true)
+            i = if (close < 0) n else (html.indexOf('>', close).takeIf { it >= 0 }?.plus(1) ?: n)
+            continue
+        }
+        flushText()
+        tokens += Token.Tag(name, closing)
+    }
+    flushText()
+    return tokens
 }
 
 private fun plainBlocks(text: String): List<NoteBlock> =
@@ -137,16 +208,14 @@ private class NotesBuilder {
     /** One counter per open list; null for a bulleted one. */
     private val lists = ArrayDeque<IntArray?>()
 
-    fun read(source: String) {
-        var at = 0
-        TAG.findAll(source).forEach { tag ->
-            text(source.substring(at, tag.range.first))
-            at = tag.range.last + 1
-            this.tag(tag.groupValues[2].lowercase(), closing = tag.groupValues[1] == "/")
+    fun read(token: Token) {
+        when (token) {
+            is Token.Text -> text(token.text)
+            is Token.Tag -> tag(token.name, token.closing)
         }
-        text(source.substring(at))
-        flush()
     }
+
+    fun finish() = flush()
 
     private fun text(raw: String) {
         val text = decodeEntities(raw).replace(WHITESPACE, " ")

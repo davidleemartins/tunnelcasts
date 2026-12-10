@@ -194,6 +194,25 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun `clearing downloads leaves the one in progress to finish`() = runTest {
+        episodeDao.insertIgnore(listOf(episode("e1")))
+        val serve = CompletableDeferred<Unit>()
+        val engine = MockEngine {
+            serve.await()
+            respond(audioBytes, HttpStatusCode.OK, headersOf("Content-Length", audioBytes.size.toString()))
+        }
+        val manager = manager(engine)
+        manager.enqueue("e1")
+        awaitState("e1", DownloadState.DOWNLOADING)
+
+        manager.clearAll()
+        serve.complete(Unit)
+        awaitState("e1", DownloadState.DONE)
+
+        assertTrue(File(episodeDao.get("e1")!!.filePath!!).exists())
+    }
+
+    @Test
     fun `downloads run one at a time in order`() = runTest {
         episodeDao.insertIgnore(listOf(episode("e1"), episode("e2")))
         val order = mutableListOf<String>()

@@ -50,14 +50,17 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import kotlin.math.sqrt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 /**
  * Decoded covers in memory, capped by their size in bytes. RGB_565 at 240 px
- * is about 115 KB, so the small grid's tiles all fit with room to scroll.
+ * is about 115 KB, so 16 MB holds a whole small grid of 115 shows with room
+ * for the large covers on the screens around it.
  */
 private object CoverCache {
-    private const val MAX_BYTES = 8 * 1024 * 1024
+    private const val MAX_BYTES = 16 * 1024 * 1024
 
     private val cache = object : LruCache<String, ImageBitmap>(MAX_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 2
@@ -96,8 +99,11 @@ fun CoverImage(
     size: CoverSize,
     modifier: Modifier = Modifier,
 ) {
-    val versions by artwork.versions.collectAsState()
-    val key = "$podcastUuid-${size.px}-${versions[podcastUuid] ?: 0}"
+    // Only this show's entry, so another cover arriving doesn't redraw every tile on screen.
+    val version by remember(podcastUuid) {
+        artwork.versions.map { it[podcastUuid] ?: 0 }.distinctUntilChanged()
+    }.collectAsState(initial = artwork.versions.value[podcastUuid] ?: 0)
+    val key = "$podcastUuid-${size.px}-$version"
     var bitmap by remember(key) { mutableStateOf(CoverCache.get(key)) }
     var noCover by remember(key) { mutableStateOf(false) }
     val shownAlpha = remember(key) { Animatable(if (bitmap != null) 1f else 0f) }

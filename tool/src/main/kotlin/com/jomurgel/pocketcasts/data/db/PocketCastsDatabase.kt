@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         ShowNotesEntity::class,
         ArtworkEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class PocketCastsDatabase : RoomDatabase() {

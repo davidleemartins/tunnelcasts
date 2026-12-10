@@ -1,30 +1,25 @@
 package com.jomurgel.pocketcasts.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import com.jomurgel.pocketcasts.data.PodcastsView
-import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
-import com.jomurgel.pocketcasts.data.artwork.CoverSize
-import com.jomurgel.pocketcasts.ui.components.CoverImage
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -34,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.BadgeMode
@@ -42,11 +38,15 @@ import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.PodcastBadge
 import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.PodcastSort
+import com.jomurgel.pocketcasts.data.PodcastsView
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import com.jomurgel.pocketcasts.data.podcastBadge
 import com.jomurgel.pocketcasts.data.sortPodcasts
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.ChoiceRow
+import com.jomurgel.pocketcasts.ui.components.CoverImage
 import com.jomurgel.pocketcasts.ui.components.FullScreenPanel
 import com.jomurgel.pocketcasts.ui.components.NewDot
 import com.jomurgel.pocketcasts.ui.components.OverlayState
@@ -60,12 +60,13 @@ import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -92,11 +93,12 @@ class PodcastsViewModel(
     override fun onBackPressed(): Boolean = panel.close()
 
     val order: StateFlow<PodcastOrder> = libraryPrefs.podcastOrder
-        .stateIn(viewModelScope, SharingStarted.Lazily, PodcastOrder())
+        .stateIn(viewModelScope, WhileShown, PodcastOrder())
 
     val podcasts: StateFlow<List<PodcastEntity>> =
         combine(libraryRepository.podcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
-            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, WhileShown, emptyList())
 
     /** Badge per podcast uuid; the stats query only runs while a badge is on. */
     val badges: StateFlow<Map<String, PodcastBadge>> = libraryPrefs.badgeMode
@@ -109,7 +111,8 @@ class PodcastsViewModel(
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, WhileShown, emptyMap())
 
     fun pickSort(sort: PodcastSort) {
         panel.close()
@@ -117,10 +120,10 @@ class PodcastsViewModel(
     }
 
     val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     val view: StateFlow<PodcastsView> = libraryPrefs.podcastsView
-        .stateIn(viewModelScope, SharingStarted.Lazily, PodcastsView.LIST)
+        .stateIn(viewModelScope, WhileShown, PodcastsView.LIST)
 
     fun pickView(view: PodcastsView) {
         panel.close()
@@ -128,7 +131,7 @@ class PodcastsViewModel(
     }
 
     val badgeMode: StateFlow<BadgeMode> = libraryPrefs.badgeMode
-        .stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
+        .stateIn(viewModelScope, WhileShown, BadgeMode.OFF)
 
     fun pickBadge(mode: BadgeMode) {
         panel.close()

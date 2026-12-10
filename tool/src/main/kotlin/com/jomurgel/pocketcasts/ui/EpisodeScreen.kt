@@ -59,7 +59,6 @@ import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightThemeTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
@@ -99,7 +98,7 @@ class EpisodeViewModel(
 ) : LightViewModel<Unit>() {
 
     val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     val play = playControl(viewModelScope)
 
@@ -108,11 +107,11 @@ class EpisodeViewModel(
     override fun onBackPressed(): Boolean = menu.close()
 
     val episode: StateFlow<EpisodeEntity?> = library.observeEpisode(episodeUuid)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+        .stateIn(viewModelScope, WhileShown, null)
 
     val show: StateFlow<String> = flow { emit(library.episode(episodeUuid)?.podcastUuid) }
         .map { uuid -> uuid?.let { library.podcastTitle(it) }.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Lazily, "")
+        .stateIn(viewModelScope, WhileShown, "")
 
     val queuePlace: StateFlow<QueuePlace> = upNextQueue.queue
         .map { queue ->
@@ -122,10 +121,10 @@ class EpisodeViewModel(
                 else -> QueuePlace.QUEUED
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, QueuePlace.NONE)
+        .stateIn(viewModelScope, WhileShown, QueuePlace.NONE)
 
     val notes: StateFlow<ShowNotes> = showNotes.notes(episodeUuid)
-        .stateIn(viewModelScope, SharingStarted.Lazily, ShowNotes.Loading)
+        .stateIn(viewModelScope, WhileShown, ShowNotes.Loading)
 
     private val _status = MutableStateFlow<String?>(null)
 

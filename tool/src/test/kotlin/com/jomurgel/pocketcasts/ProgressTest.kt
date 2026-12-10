@@ -9,12 +9,21 @@ import com.jomurgel.pocketcasts.data.progressStatus
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class FakePendingProgressDao : PendingProgressDao {
     val rows = linkedMapOf<String, PendingProgressEntity>()
 
+    var writes = 0
+
     override suspend fun upsert(entity: PendingProgressEntity) {
+        writes++
         rows[entity.episodeUuid] = entity
+    }
+
+    override suspend fun upsertAll(entities: List<PendingProgressEntity>) {
+        writes++
+        entities.forEach { rows[it.episodeUuid] = it }
     }
 
     override suspend fun all(): List<PendingProgressEntity> = rows.values.toList()
@@ -61,12 +70,12 @@ class ProgressRepositoryTest {
         now = clock,
     )
 
-    private suspend fun seedEpisode(uuid: String = "e1") {
+    private suspend fun seedEpisode(uuid: String = "e1", durationSec: Long = 0) {
         episodeDao.insertIgnore(
             listOf(
                 EpisodeEntity(
                     uuid = uuid, podcastUuid = "p1", title = "T",
-                    publishedAt = 1, audioUrl = "https://x",
+                    publishedAt = 1, audioUrl = "https://x", durationSec = durationSec,
                 ),
             ),
         )
@@ -106,8 +115,8 @@ class ProgressRepositoryTest {
 
     @Test
     fun `recording several finished at once schedules one push`() = runTest {
-        listOf("e1", "e2").forEach { seedEpisode(it) }
-        val episodes = listOf("e1", "e2").map { episodeDao.get(it)!!.copy(durationSec = 1800) }
+        listOf("e1", "e2").forEach { seedEpisode(it, durationSec = 1800) }
+        val episodes = listOf("e1", "e2").map { episodeDao.get(it)!! }
 
         repo().recordAllCompleted(episodes)
 
@@ -115,6 +124,21 @@ class ProgressRepositoryTest {
         assertEquals(listOf(PlayStatus.COMPLETE, PlayStatus.COMPLETE), listOf("e1", "e2").map { pendingDao.rows[it]?.status })
         assertEquals(1800L, pendingDao.rows["e1"]?.positionSec)
         assertEquals(PlayStatus.COMPLETE, episodeDao.get("e2")?.playStatus)
+        assertEquals(1800L, episodeDao.get("e2")?.positionSec)
+    }
+
+    @Test
+    fun `a whole show marked played is a handful of writes, not two per episode`() = runTest {
+        val uuids = (1..1_200).map { "e$it" }
+        uuids.forEach { seedEpisode(it) }
+        val episodes = uuids.map { episodeDao.get(it)!!.copy(durationSec = 600) }
+
+        repo().recordAllCompleted(episodes)
+
+        assertTrue(pendingDao.writes <= 3, "pending writes: ${pendingDao.writes}")
+        assertTrue(episodeDao.completedBatches <= 3, "episode writes: ${episodeDao.completedBatches}")
+        assertEquals(1_200, pendingDao.rows.size)
+        assertEquals(PlayStatus.COMPLETE, episodeDao.get("e1200")?.playStatus)
     }
 
     @Test

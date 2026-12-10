@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,7 +31,7 @@ class PlayControl(
     /** The episode whose button shows pause. */
     val playingUuid: StateFlow<String?> = combine(controller.nowPlaying, controller.isPlaying) { playing, isPlaying ->
         playing?.episodeUuid?.takeIf { isPlaying }
-    }.stateIn(scope, SharingStarted.Lazily, null)
+    }.stateIn(scope, WhileShown, null)
 
     private val _openPlayer = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 

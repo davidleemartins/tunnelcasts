@@ -46,6 +46,9 @@ data class PodcastEntity(
         Index(value = ["podcast_uuid", "published_at"]),
         Index(value = ["play_status", "position_updated_at"]),
         Index(value = ["download_state"]),
+        // The badges' unfinished count, and Starred's list and count, without scanning every episode.
+        Index(value = ["podcast_uuid", "is_archived", "play_status"]),
+        Index(value = ["starred", "published_at"]),
     ],
 )
 data class EpisodeEntity(
@@ -133,7 +136,7 @@ data class SyncMetaEntity(
     @ColumnInfo(name = "value") val value: String,
 )
 
-/** Show notes as plain text, kept so an episode opened offline still has them. */
+/** Show notes, broken into blocks and saved as JSON, so an episode opened offline still has them. */
 @Entity(
     tableName = "show_notes",
     foreignKeys = [

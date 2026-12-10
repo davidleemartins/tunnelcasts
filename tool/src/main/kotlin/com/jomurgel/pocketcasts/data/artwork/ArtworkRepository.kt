@@ -92,6 +92,13 @@ class ArtworkRepository(
     private val inFlight = mutableSetOf<String>()
     private val jobs = mutableSetOf<Job>()
 
+    /**
+     * Bumped by [clearAll]. A fetch that began before it finds a different
+     * number when its answer lands and writes nothing, so signing out can't
+     * be followed by covers for the old account. Read and bumped under [converting].
+     */
+    private var generation = 0
+
     fun path(podcastUuid: String, size: CoverSize): String? =
         files.path(podcastUuid, size).takeIf { files.has(podcastUuid) }
 
@@ -99,7 +106,8 @@ class ArtworkRepository(
     suspend fun refresh(podcastUuids: Collection<String>) {
         if (!enabled()) return
         coroutineScope {
-            podcastUuids.forEach { uuid -> launch { gate.withPermit { update(uuid) } } }
+            val started = converting.withLock { generation }
+            podcastUuids.forEach { uuid -> launch { gate.withPermit { update(uuid, started) } } }
         }
     }
 
@@ -108,7 +116,8 @@ class ArtworkRepository(
         synchronized(inFlight) { if (!inFlight.add(podcastUuid)) return }
         val job = scope.launch {
             try {
-                if (enabled()) gate.withPermit { update(podcastUuid) }
+                val started = converting.withLock { generation }
+                if (enabled()) gate.withPermit { update(podcastUuid, started) }
             } finally {
                 synchronized(inFlight) { inFlight.remove(podcastUuid) }
             }
@@ -124,9 +133,11 @@ class ArtworkRepository(
 
     /** The show's artwork mode changed: convert again from the kept original, with no fetch. */
     suspend fun reconvert(podcastUuid: String) {
-        val source = files.readSource(podcastUuid) ?: return
-        if (!store(podcastUuid, source)) return
-        bump(podcastUuid)
+        val stored = converting.withLock {
+            val source = files.readSource(podcastUuid) ?: return
+            convertAndWrite(podcastUuid, source)
+        }
+        if (stored) bump(podcastUuid)
     }
 
     /** The show is gone; its rows go with it by cascade, its files go here. */
@@ -137,15 +148,18 @@ class ArtworkRepository(
 
     suspend fun clearAll() {
         cancelRequests()
-        dao.deleteAll()
-        files.deleteAll()
+        converting.withLock {
+            generation++
+            dao.deleteAll()
+            files.deleteAll()
+        }
         _versions.update { versions -> versions.mapValues { it.value + 1 } }
         _changes.update { it + 1 }
     }
 
     fun bytesOnDisk(): Long = files.bytes()
 
-    private suspend fun update(podcastUuid: String) {
+    private suspend fun update(podcastUuid: String, started: Int) {
         // Checked per show, so dropping to mobile data part way stops the rest.
         if (!unmetered()) return
         val known = dao.get(podcastUuid)
@@ -160,20 +174,28 @@ class ArtworkRepository(
         } catch (_: IOException) {
             return
         }
-        when (response) {
-            is CoverResponse.Fetched -> {
-                files.writeSource(podcastUuid, response.bytes)
-                val stored = store(podcastUuid, response.bytes)
-                if (!stored) files.delete(podcastUuid)
-                record(ArtworkEntity(podcastUuid, response.etag.takeIf { stored }, now(), missing = !stored))
-                if (stored) bump(podcastUuid)
-            }
-            CoverResponse.NotModified -> record(ArtworkEntity(podcastUuid, known?.etag, now()))
-            CoverResponse.NoCover -> {
-                files.delete(podcastUuid)
-                record(ArtworkEntity(podcastUuid, null, now(), missing = true))
+        val stored = converting.withLock {
+            if (generation != started) return
+            when (response) {
+                is CoverResponse.Fetched -> {
+                    files.writeSource(podcastUuid, response.bytes)
+                    val stored = convertAndWrite(podcastUuid, response.bytes)
+                    if (!stored) files.delete(podcastUuid)
+                    record(ArtworkEntity(podcastUuid, response.etag.takeIf { stored }, now(), missing = !stored))
+                    stored
+                }
+                CoverResponse.NotModified -> {
+                    record(ArtworkEntity(podcastUuid, known?.etag, now()))
+                    false
+                }
+                CoverResponse.NoCover -> {
+                    files.delete(podcastUuid)
+                    record(ArtworkEntity(podcastUuid, null, now(), missing = true))
+                    false
+                }
             }
         }
+        if (stored) bump(podcastUuid)
     }
 
     private suspend fun record(entity: ArtworkEntity) {
@@ -185,13 +207,16 @@ class ArtworkRepository(
         }
     }
 
-    /** Converts [source] in this show's mode and writes both sizes. False when it can't be read. */
-    private suspend fun store(podcastUuid: String, source: ByteArray): Boolean = converting.withLock {
+    /**
+     * Converts [source] in this show's mode and writes both sizes. False when
+     * it can't be read. Callers hold [converting]: one conversion at a time.
+     */
+    private suspend fun convertAndWrite(podcastUuid: String, source: ByteArray): Boolean {
         val pixels = decoder.decode(source, CoverSize.LARGE.px) ?: return false
         val large = CoverConverter.convert(pixels, CoverSize.LARGE.px, modeFor(podcastUuid))
         files.writeCover(podcastUuid, CoverSize.LARGE, encoder.encode(large))
         files.writeCover(podcastUuid, CoverSize.SMALL, encoder.encode(CoverConverter.halve(large)))
-        true
+        return true
     }
 
     private fun bump(podcastUuid: String) {

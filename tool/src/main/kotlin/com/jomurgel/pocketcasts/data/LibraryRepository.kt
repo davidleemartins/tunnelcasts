@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -86,7 +87,8 @@ class LibraryRepository(
     suspend fun podcastTitle(uuid: String): String = podcastDao.get(uuid)?.title ?: ""
 
     /** When a refresh last finished cleanly. Kept with the account, so sign-out clears it. */
-    val refreshedAt: Flow<Long?> = syncMetaDao.observe(KEY_REFRESHED_AT).map { it?.toLongOrNull() }
+    // Room re-emits on any write to sync_meta, which Up Next makes on every edit and sync; only a new time counts.
+    val refreshedAt: Flow<Long?> = syncMetaDao.observe(KEY_REFRESHED_AT).map { it?.toLongOrNull() }.distinctUntilChanged()
 
     private val _refreshState = MutableStateFlow<RefreshState>(RefreshState.Idle)
     val refreshState: StateFlow<RefreshState> = _refreshState.asStateFlow()

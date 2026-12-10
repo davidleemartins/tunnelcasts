@@ -42,8 +42,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Tiny hand-rolled service locator. Screens call [authRepository] from
- * createViewModel(); everything is memoized after the first call.
+ * Tiny hand-rolled service locator. Screens build their view models from
+ * these in createViewModel(); everything is memoized after the first call.
  */
 object AppGraph {
     @Volatile
@@ -301,6 +301,8 @@ object AppGraph {
         downloadManager(context).clearAll()
         upNextQueue(context).reset()
         artwork(context).clearAll()
+        // Per-show choices are keyed by the account's shows, so they go too.
+        libraryPrefs(context).pruneShows(emptySet())
         withContext(Dispatchers.IO) { db(context).clearAllTables() }
     }
 }

@@ -61,7 +61,6 @@ import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -87,12 +86,13 @@ class PlayerViewModel(
 ) : LightViewModel<Unit>() {
 
     val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     val nowPlaying = controller.nowPlaying
     val isPreparing = controller.isPreparing
     val queue = upNextQueue.queue
-    val positionMs = controller.positionMs
+    val positionMs: StateFlow<Long> = controller.shownPositionMs
+        .stateIn(viewModelScope, WhileShown, controller.positionMs.value)
     val durationMs = controller.durationMs
     val isPlaying = controller.isPlaying
     val speed = controller.speed
@@ -108,21 +108,21 @@ class PlayerViewModel(
         .flatMapLatest { playing ->
             if (playing == null) flowOf(null) else library.observeEpisode(playing.episodeUuid)
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+        .stateIn(viewModelScope, WhileShown, null)
 
     /** Up Next's first episode, for the screen before anything is loaded here. */
     val queueHeadEpisode: StateFlow<EpisodeEntity?> = upNextQueue.queue
         .map { it.firstOrNull()?.episodeUuid }
         .distinctUntilChanged()
         .flatMapLatest { uuid -> if (uuid == null) flowOf(null) else library.observeEpisode(uuid) }
-        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+        .stateIn(viewModelScope, WhileShown, null)
 
     /** The head's show, which the queue item alone doesn't name. */
     val queueHeadShow: StateFlow<String> = upNextQueue.queue
         .map { it.firstOrNull()?.podcastUuid }
         .distinctUntilChanged()
         .map { uuid -> uuid?.let { library.podcastTitle(it) }.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Lazily, "")
+        .stateIn(viewModelScope, WhileShown, "")
 
     private val _attachError = MutableStateFlow<String?>(null)
     val attachError = _attachError.asStateFlow()
@@ -156,7 +156,7 @@ class PlayerViewModel(
      * mobile data prompt; pausing never does.
      */
     fun playPause(localIsCurrent: Boolean) {
-        if (controller.isPlaying.value) {
+        if (controller.isPlaying.value || controller.isPreparing.value) {
             controller.togglePlayPause()
             return
         }

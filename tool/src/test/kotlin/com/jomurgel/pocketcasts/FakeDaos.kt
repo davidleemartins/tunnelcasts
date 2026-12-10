@@ -162,6 +162,22 @@ class FakeEpisodeDao : EpisodeDao {
             )
     }
 
+    var completedBatches = 0
+
+    override suspend fun markCompleted(uuids: List<String>, updatedAt: Long) {
+        completedBatches++
+        uuids.forEach { uuid ->
+            val existing = store.value[uuid] ?: return@forEach
+            store.value = store.value + (
+                uuid to existing.copy(
+                    positionSec = existing.durationSec,
+                    playStatus = com.jomurgel.pocketcasts.data.db.PlayStatus.COMPLETE,
+                    positionUpdatedAt = updatedAt,
+                )
+                )
+        }
+    }
+
     override suspend fun updateLocalProgress(uuid: String, positionSec: Long, playStatus: Int, updatedAt: Long) {
         val existing = store.value[uuid] ?: return
         store.value = store.value + (

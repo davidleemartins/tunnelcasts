@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,6 +36,7 @@ import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -87,7 +89,7 @@ internal fun upNextUi(queue: List<QueueItem>, episodes: Map<String, EpisodeEntit
         nowPlaying = head,
         nowPlayingProgress = progress.coerceIn(0f, 1f),
         upcoming = rows.drop(1),
-        timeLeft = "${formatDuration(upNextTimeLeftSec(queue, episodes)).uppercase()} LEFT",
+        timeLeft = knownDuration(upNextTimeLeftSec(queue, episodes))?.let { "${it.uppercase()} LEFT" }.orEmpty(),
     )
 }
 
@@ -107,7 +109,8 @@ class UpNextViewModel(
                 upNextUi(queue, episodes.associateBy { it.uuid }, titles)
             }
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, UpNextUi())
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, WhileShown, UpNextUi())
 
     private val _expanded = MutableStateFlow<String?>(null)
 
@@ -222,8 +225,7 @@ class UpNextScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<UpNextV
                         }
                     }
                 }
-                items(ui.upcoming, key = { it.item.episodeUuid }) { row ->
-                    val index = ui.upcoming.indexOf(row)
+                itemsIndexed(ui.upcoming, key = { _, row -> row.item.episodeUuid }) { index, row ->
                     QueueRow(
                         number = index + 1,
                         row = row,

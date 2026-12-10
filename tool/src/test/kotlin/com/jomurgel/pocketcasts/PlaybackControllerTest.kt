@@ -12,6 +12,7 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
+import com.jomurgel.pocketcasts.playback.PROGRESS_PUSH_INTERVAL_MS
 import com.jomurgel.pocketcasts.playback.PROGRESS_SAMPLE_INTERVAL_MS
 import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
@@ -167,6 +168,47 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `playing an episode that's already played starts it from the beginning`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(
+            this, progressRepo(), queue,
+            episodeLookup = { episodeDao.get(it) },
+        )
+        val played = episode(positionSec = 1_800).copy(playStatus = PlayStatus.COMPLETE)
+        episodeDao.insertIgnore(listOf(played))
+        assertTrue(controller.attach { handle })
+
+        controller.play(played, "Show One")
+        runCurrent()
+
+        assertEquals(null, handle.seekedToMs)
+        assertTrue(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `pause works while the audio is still loading`() = runTest {
+        val handle = FakePlayerHandle(this)
+        handle.autoPlayOnPlay = false
+        val controller = PlaybackController(
+            this, progressRepo(), queue,
+            episodeLookup = { episodeDao.get(it) },
+        )
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        assertTrue(controller.isPreparing.value)
+
+        controller.togglePlayPause()
+        handle.autoPlayOnPlay = true
+        runCurrent()
+
+        assertEquals(false, controller.isPreparing.value)
+        assertEquals(false, handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
     fun `near-start positions do not seek`() = runTest {
         val handle = FakePlayerHandle(this)
         val controller = PlaybackController(
@@ -217,6 +259,48 @@ class PlaybackControllerTest {
         handle.pause()
         runCurrent()
         assertEquals(21, pendingDao.rows["e1"]?.positionSec)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `while playing, progress is saved every sample but pushed only on pause and every few minutes`() = runTest {
+        var pushes = 0
+        val repo = ProgressRepository(episodeDao, pendingDao, syncApi = null, schedulePush = { pushes++ }, now = { 99L })
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(
+            this, repo, queue,
+            episodeLookup = { episodeDao.get(it) },
+            elapsedNow = { testScheduler.currentTime },
+        )
+        episodeDao.insertIgnore(listOf(episode(durationSec = 3_600)))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(durationSec = 3_600), "Show One")
+        runCurrent()
+        val afterStart = pushes
+
+        fun listen(samples: Int) = repeat(samples) {
+            handle.positionMs.value += PROGRESS_SAMPLE_INTERVAL_MS
+            advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+        }
+        val perPush = (PROGRESS_PUSH_INTERVAL_MS / PROGRESS_SAMPLE_INTERVAL_MS).toInt()
+
+        // Short of the push interval: every sample saved, none pushed.
+        listen(perPush - 1)
+        assertEquals((perPush - 1) * 15L, pendingDao.rows["e1"]?.positionSec)
+        assertEquals(afterStart, pushes)
+
+        // The sample that reaches it goes out, and the count starts again.
+        listen(1)
+        assertEquals(afterStart + 1, pushes)
+        listen(perPush - 1)
+        assertEquals(afterStart + 1, pushes)
+
+        // Pausing always pushes.
+        handle.positionMs.value += 5_000
+        handle.pause()
+        runCurrent()
+        assertEquals(afterStart + 2, pushes)
         controller.shutdownForTest()
     }
 
@@ -503,12 +587,10 @@ class PlaybackControllerTest {
         queue.playLast(queueItem("e3"))
         advanceTimeBy(QUEUE_SETTLE_MS + 1)
         runCurrent()
-        handle.autoPlayOnPlay = true
-        controller.togglePlayPause()
-        runCurrent()
 
         assertEquals(listOf("Episode", "Episode e2", "Episode e3"), handle.titles())
         assertEquals(95_000L, handle.positionMs.value)
+        // Still on its way back, not stopped: the second reload saw the first's buffering as playing.
         assertTrue(controller.isPreparing.value || handle.isPlaying.value)
         controller.shutdownForTest()
     }

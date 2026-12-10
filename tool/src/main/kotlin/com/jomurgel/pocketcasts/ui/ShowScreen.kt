@@ -46,9 +46,10 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -127,7 +128,7 @@ class ShowViewModel(
 ) : LightViewModel<Unit>() {
 
     val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     /** Held here so coming back from an episode returns to the same spot. */
     val listState = LazyListState()
@@ -142,7 +143,10 @@ class ShowViewModel(
         libraryPrefs.episodeView(podcastUuid),
     ) { show, episodes, view ->
         ShowUi(show, arrangeEpisodes(episodes, view), showCountsLine(episodes), view)
-    }.stateIn(viewModelScope, SharingStarted.Lazily, ShowUi())
+    }
+        // Sorting a thousand-episode show is real work; it stays off the main thread.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, WhileShown, ShowUi())
 
     init {
         // This show's account state (progress, archived, starred) can be newer than the last refresh.

@@ -47,6 +47,10 @@ class DownloadManager(
     @Volatile
     private var transfer: Job? = null
 
+    /** The episode being fetched right now, whose .part file the sweep must leave alone. */
+    @Volatile
+    private var downloading: String? = null
+
     init {
         downloadsDir.mkdirs()
         scope.launch {
@@ -124,6 +128,7 @@ class DownloadManager(
             return
         }
         episodeDao.updateDownloadState(uuid, DownloadState.DOWNLOADING, 0, null)
+        downloading = uuid
         val part = File(downloadsDir, "$uuid.part")
         val destination = File(downloadsDir, "$uuid.mp3")
         try {
@@ -177,7 +182,8 @@ class DownloadManager(
      * downloaded rows whose file vanished go back to not-downloaded. */
     private suspend fun sweepOrphans() {
         val downloaded = episodeDao.downloadedEpisodes()
-        val claimed = downloaded.mapNotNull { it.filePath }.map { File(it).name }.toSet()
+        val claimed = downloaded.mapNotNull { it.filePath }.map { File(it).name }.toSet() +
+            listOfNotNull(downloading?.let { "$it.part" })
         downloadsDir.listFiles()?.forEach { file ->
             if (file.name !in claimed) file.delete()
         }

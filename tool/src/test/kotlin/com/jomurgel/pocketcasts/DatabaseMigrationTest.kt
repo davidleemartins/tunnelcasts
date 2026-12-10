@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.db.MIGRATION_2_3
 import com.jomurgel.pocketcasts.data.db.MIGRATION_3_4
+import com.jomurgel.pocketcasts.data.db.MIGRATION_4_5
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -50,6 +51,36 @@ class DatabaseMigrationTest {
     @Test
     fun `version 4 adds show notes and artwork and leaves every other table alone`() {
         assertEquals(setOf("show_notes", "artwork"), entities(4).keys - entities(3).keys)
+    }
+
+    @Test
+    fun `migration 4 to 5 creates exactly the new indexes`() {
+        assertEquals(4, MIGRATION_4_5.startVersion)
+        assertEquals(5, MIGRATION_4_5.endVersion)
+        assertEquals(addedIndexStatements(from = 4, to = 5), MIGRATION_4_5.statements)
+        assertEquals(2, MIGRATION_4_5.statements.size)
+    }
+}
+
+/**
+ * The CREATE INDEX statements for indexes in [to] that aren't in [from].
+ * Fails if any table, column or foreign key changed, since that needs more
+ * than an index.
+ */
+private fun addedIndexStatements(from: Int, to: Int): List<String> {
+    val old = entities(from)
+    val new = entities(to)
+    assertEquals(old.keys, new.keys, "tables added or removed")
+    return old.keys.flatMap { table ->
+        val before = old.getValue(table)
+        val after = new.getValue(table)
+        listOf("fields", "primaryKey", "foreignKeys").forEach { key ->
+            assertEquals(before[key], after[key], "$table $key changed")
+        }
+        val had = indexSql(from, table).toSet()
+        val now = indexSql(to, table)
+        assertEquals(emptySet(), had - now.toSet(), "$table indexes removed")
+        now.filter { it !in had }
     }
 }
 

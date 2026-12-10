@@ -153,6 +153,13 @@ interface EpisodeDao {
     )
     suspend fun updateLocalProgress(uuid: String, positionSec: Long, playStatus: Int, updatedAt: Long)
 
+    /** Several finished at once, each at its own end. */
+    @Query(
+        "UPDATE episodes SET position_sec = duration_sec, play_status = ${PlayStatus.COMPLETE}, " +
+            "position_updated_at = :updatedAt WHERE uuid IN (:uuids)",
+    )
+    suspend fun markCompleted(uuids: List<String>, updatedAt: Long)
+
     @Query(
         "UPDATE episodes SET download_state = :state, download_progress = :progress, " +
             "file_path = :filePath WHERE uuid = :uuid",
@@ -181,7 +188,10 @@ interface EpisodeDao {
         }
     }
 
-    /** Home badges for every subscribed show; the (podcast_uuid, published_at) index covers both subqueries. */
+    /**
+     * Home badges for every subscribed show. The (podcast_uuid, is_archived, play_status) index
+     * answers the unfinished count, (podcast_uuid, published_at) the newest episode.
+     */
     @Query(
         "SELECT p.uuid AS podcast_uuid, " +
             "(SELECT COUNT(*) FROM episodes e WHERE e.podcast_uuid = p.uuid " +
@@ -262,6 +272,9 @@ interface PendingProgressDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: PendingProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<PendingProgressEntity>)
 
     @Query("SELECT * FROM pending_progress ORDER BY queued_at ASC")
     suspend fun all(): List<PendingProgressEntity>

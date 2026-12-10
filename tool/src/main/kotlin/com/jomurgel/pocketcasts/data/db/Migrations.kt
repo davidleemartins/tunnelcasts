@@ -38,8 +38,19 @@ internal val MIGRATION_3_4 = SqlMigration(
     ),
 )
 
+/** 0.3.0: indexes for the badge counts and Starred, which re-run on every episode write. */
+internal val MIGRATION_4_5 = SqlMigration(
+    4,
+    5,
+    listOf(
+        "CREATE INDEX IF NOT EXISTS `index_episodes_podcast_uuid_is_archived_play_status` " +
+            "ON `episodes` (`podcast_uuid`, `is_archived`, `play_status`)",
+        "CREATE INDEX IF NOT EXISTS `index_episodes_starred_published_at` ON `episodes` (`starred`, `published_at`)",
+    ),
+)
+
 /**
  * Every upgrade path, oldest first. Updates must never lose a library, so
  * there is no destructive fallback: a missing step fails loudly in testing.
  */
-internal val ALL_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4)
+internal val ALL_MIGRATIONS = arrayOf<Migration>(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)

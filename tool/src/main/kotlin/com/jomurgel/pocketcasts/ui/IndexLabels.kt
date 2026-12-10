@@ -5,8 +5,9 @@ import com.jomurgel.pocketcasts.data.PodcastSort
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** What sits across from a label on Home. [highlighted] is the full-colour text with the new dot. */
@@ -37,7 +38,8 @@ fun upNextTimeLeftSec(queue: List<QueueItem>, episodes: Map<String, EpisodeEntit
 fun upNextValue(queue: List<QueueItem>, episodes: Map<String, EpisodeEntity>): IndexValue {
     val upcoming = (queue.size - 1).coerceAtLeast(0)
     if (upcoming == 0) return IndexValue("0")
-    return IndexValue("$upcoming · ${formatDuration(upNextTimeLeftSec(queue, episodes)).uppercase()}")
+    val left = knownDuration(upNextTimeLeftSec(queue, episodes)) ?: return IndexValue("$upcoming")
+    return IndexValue("$upcoming · ${left.uppercase()}")
 }
 
 fun downloadsValue(bytes: Long): IndexValue = IndexValue(if (bytes <= 0) "0" else formatBytes(bytes))
@@ -68,7 +70,7 @@ fun syncedLabel(refreshedAt: Long?, now: Long): String? {
         minutes < 1 -> "Synced just now"
         minutes < 60 -> "Synced $minutes min ago"
         minutes < 24 * 60 -> "Synced ${minutes / 60} hr ago"
-        else -> "Synced ${SimpleDateFormat("MMM d", Locale.US).format(Date(refreshedAt))}"
+        else -> "Synced ${shortDate(refreshedAt, now)}"
     }
 }
 
@@ -76,8 +78,30 @@ fun syncedLabel(refreshedAt: Long?, now: Long): String? {
 fun formatSpeed(speed: Float): String =
     if (speed == speed.toLong().toFloat()) "${speed.toLong()}×" else "$speed×"
 
-/** "Dec 8". */
-internal fun shortDate(epochMs: Long): String = SimpleDateFormat("MMM d", Locale.US).format(Date(epochMs))
+private val THIS_YEAR = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+private val OTHER_YEAR = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+
+/** "Dec 8", or "Dec 8, 2019" when it isn't this year. */
+internal fun shortDate(
+    epochMs: Long,
+    nowMs: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val date = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+    val sameYear = date.year == Instant.ofEpochMilli(nowMs).atZone(zone).year
+    return (if (sameYear) THIS_YEAR else OTHER_YEAR).format(date)
+}
+
+/** A length, or nothing when the feed didn't give one: "0s" reads as a real length. */
+internal fun knownDuration(durationSec: Long): String? = durationSec.takeIf { it > 0 }?.let(::formatDuration)
+
+/** "Oct 2 · 1h 5m" under a starred episode. */
+internal fun starredLine(episode: EpisodeEntity): String =
+    listOfNotNull(shortDate(episode.publishedAt), knownDuration(episode.durationSec)).joinToString(" · ")
+
+/** "1h 5m · 62 MB" under a download. */
+internal fun downloadLine(episode: EpisodeEntity, bytes: Long): String =
+    listOfNotNull(knownDuration(episode.durationSec), formatBytes(bytes)).joinToString(" · ")
 
 internal fun formatDuration(totalSec: Long): String {
     val hours = totalSec / 3600

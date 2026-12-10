@@ -23,9 +23,19 @@ import com.thelightphone.sdk.audio.DefaultLightAudio
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
+import kotlinx.coroutines.flow.SharingStarted
 
 /**
- * What every redesigned screen shares: the theme, swipe-back, the mini-player
+ * How a screen's view model shares what it watches: only while the screen is
+ * showing, with a few seconds' grace for a quick back-and-forth. The SDK keeps
+ * view models alive under the screens stacked on top of them, and a covered
+ * screen re-running its queries on every database write costs battery for
+ * nothing. The last value is kept, so coming back shows it straight away.
+ */
+internal val WhileShown: SharingStarted = SharingStarted.WhileSubscribed(5_000)
+
+/**
+ * What every screen shares: the theme, swipe-back, the mini-player
  * at the foot, and a layer above it all for panels.
  */
 abstract class SlowcastScreen<VM : LightViewModel<Unit>>(sealedActivity: SealedLightActivity) :

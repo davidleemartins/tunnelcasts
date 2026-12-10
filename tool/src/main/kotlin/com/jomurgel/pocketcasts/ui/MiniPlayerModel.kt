@@ -104,7 +104,7 @@ class MiniPlayerModel(
     val state: StateFlow<MiniPlayerUi?> = combine(
         controller.nowPlaying,
         playing,
-        controller.positionMs,
+        controller.shownPositionMs,
         controller.durationMs,
         stored,
     ) { nowPlaying, isPlaying, positionMs, durationMs, (first, episode, show) ->
@@ -132,7 +132,7 @@ class MiniPlayerModel(
                 onUnavailable()
                 return@launch
             }
-            if (controller.isPlaying.value) {
+            if (controller.isPlaying.value || controller.isPreparing.value) {
                 controller.togglePlayPause()
                 return@launch
             }

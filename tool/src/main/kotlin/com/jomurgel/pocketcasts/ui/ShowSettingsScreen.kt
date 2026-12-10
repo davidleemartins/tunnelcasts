@@ -32,9 +32,9 @@ import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -57,10 +57,10 @@ class ShowSettingsViewModel(
 ) : LightViewModel<Unit>() {
 
     val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
-        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+        .stateIn(viewModelScope, WhileShown, false)
 
     val artworkMode: StateFlow<ArtworkMode> = libraryPrefs.artworkMode(podcastUuid)
-        .stateIn(viewModelScope, SharingStarted.Lazily, ArtworkMode.AUTO)
+        .stateIn(viewModelScope, WhileShown, ArtworkMode.AUTO)
 
     /** Converted again from the kept original, so changing it needs no network. */
     fun cycleArtworkMode() {
@@ -72,17 +72,18 @@ class ShowSettingsViewModel(
 
     val title: StateFlow<String> = library.podcasts
         .map { list -> list.firstOrNull { it.uuid == podcastUuid }?.title.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Lazily, "")
+        .stateIn(viewModelScope, WhileShown, "")
 
     val view: StateFlow<EpisodeView> = libraryPrefs.episodeView(podcastUuid)
-        .stateIn(viewModelScope, SharingStarted.Lazily, EpisodeView())
+        .stateIn(viewModelScope, WhileShown, EpisodeView())
 
     private val unfinished: StateFlow<List<EpisodeEntity>> = library.episodesFor(podcastUuid)
         .map(::unfinishedEpisodes)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, WhileShown, emptyList())
 
     val unfinishedCount: StateFlow<Int> = unfinished.map { it.size }
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+        .stateIn(viewModelScope, WhileShown, 0)
 
     private val confirm = TwoTap<ShowAction>(viewModelScope)
     val confirming = confirm.armed

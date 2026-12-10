@@ -71,8 +71,8 @@ class EpisodeCollectionViewModel(
                     CollectionRow(
                         episode = episode,
                         show = titles[episode.podcastUuid].orEmpty(),
-                        progress = if (episode.durationSec > 0) episode.positionSec.toFloat() / episode.durationSec else 0f,
-                        progressLabel = "${formatDuration(timeLeftSec(episode))} left",
+                        progress = if (episode.durationSec > 0) episode.positionSec.toFloat() / episode.durationSec else null,
+                        progressLabel = episode.durationSec.takeIf { it > 0 }?.let { "${formatDuration(timeLeftSec(episode))} left" },
                     )
                 },
             )
@@ -84,7 +84,7 @@ class EpisodeCollectionViewModel(
                     CollectionRow(
                         episode = episode,
                         show = titles[episode.podcastUuid].orEmpty(),
-                        bottomLine = "${shortDate(episode.publishedAt)} · ${formatDuration(episode.durationSec)}",
+                        bottomLine = starredLine(episode),
                     )
                 },
             )
@@ -96,12 +96,12 @@ class EpisodeCollectionViewModel(
                     CollectionRow(
                         episode = download.episode,
                         show = titles[download.episode.podcastUuid].orEmpty(),
-                        bottomLine = "${formatDuration(download.episode.durationSec)} · ${formatBytes(download.bytes)}",
+                        bottomLine = downloadLine(download.episode, download.bytes),
                     )
                 },
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.Lazily, CollectionUi())
+    }.stateIn(viewModelScope, WhileShown, CollectionUi())
 
     val play = playControl(viewModelScope)
 

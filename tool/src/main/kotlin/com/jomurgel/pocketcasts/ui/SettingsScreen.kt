@@ -42,14 +42,13 @@ import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The two settings that destroy something take a second tap within a few seconds. */
+/** The settings that destroy something take a second tap within a few seconds. */
 enum class Confirming { CLEAR_DOWNLOADS, CLEAR_ARTWORK, SIGN_OUT }
 
 class SettingsViewModel(
@@ -63,21 +62,21 @@ class SettingsViewModel(
 
     val authState = authRepository.authState
     val refreshState = libraryRepository.refreshState
-    val refreshedAt = libraryRepository.refreshedAt.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val refreshedAt = libraryRepository.refreshedAt.stateIn(viewModelScope, WhileShown, null)
     val downloadBytes = downloadManager.downloads
         .map { list -> list.sumOf { it.bytes } }
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
-    val autoShowPlayer = libraryPrefs.autoShowPlayer.stateIn(viewModelScope, SharingStarted.Lazily, true)
-    val defaultSpeed = libraryPrefs.defaultSpeed.stateIn(viewModelScope, SharingStarted.Lazily, 1.0f)
+        .stateIn(viewModelScope, WhileShown, 0L)
+    val autoShowPlayer = libraryPrefs.autoShowPlayer.stateIn(viewModelScope, WhileShown, true)
+    val defaultSpeed = libraryPrefs.defaultSpeed.stateIn(viewModelScope, WhileShown, 1.0f)
     val streamOnMetered = libraryPrefs.streamOnMetered
-        .stateIn(viewModelScope, SharingStarted.Lazily, StreamOnMetered.ASK)
+        .stateIn(viewModelScope, WhileShown, StreamOnMetered.ASK)
 
-    val showArtwork = libraryPrefs.showArtwork.stateIn(viewModelScope, SharingStarted.Lazily, false)
+    val showArtwork = libraryPrefs.showArtwork.stateIn(viewModelScope, WhileShown, false)
 
     /** Space the covers take, counted again whenever one changes. */
     val artworkBytes = artwork.changes
         .map { withContext(Dispatchers.IO) { artwork.bytesOnDisk() } }
-        .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
+        .stateIn(viewModelScope, WhileShown, 0L)
 
     fun toggleShowArtwork() {
         viewModelScope.launch { libraryPrefs.toggleShowArtwork() }

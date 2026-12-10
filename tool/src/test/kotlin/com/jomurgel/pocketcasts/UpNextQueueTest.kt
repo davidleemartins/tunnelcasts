@@ -227,6 +227,55 @@ class UpNextQueueTest {
     }
 
     @Test
+    fun `two syncs at once run one after the other, so an edit made between them still goes out`() = runTest {
+        queue.playLast(item("a"))
+        queue.playLast(item("b"))
+        backend.answer = CompletableDeferred()
+        backend.response = RemoteQueueResult(5, listOf(remoteEp("a"), remoteEp("b")))
+
+        val first = launch { queue.sync() }
+        runCurrent()
+        val second = launch { queue.sync() }
+        runCurrent()
+        queue.playLast(item("c"))
+        backend.answer!!.complete(Unit)
+        first.join()
+        second.join()
+
+        assertEquals(2, backend.syncCalls)
+        assertEquals(listOf("c"), backend.lastChanges.map { it.episodeUuid })
+        assertEquals(emptyList(), dao.store.value["up_next_changes"]?.let { decodeChanges(it) }.orEmpty())
+    }
+
+    @Test
+    fun `an edit made while a sync is out stays in the queue when the answer lands`() = runTest {
+        queue.playLast(item("a"))
+        backend.answer = CompletableDeferred()
+        backend.response = RemoteQueueResult(5, listOf(remoteEp("a")))
+
+        val syncing = launch { queue.sync() }
+        runCurrent()
+        queue.playLast(item("b"))
+        queue.playNext(item("c"))
+        backend.answer!!.complete(Unit)
+        syncing.join()
+
+        assertEquals(listOf("a", "c", "b"), uuids())
+    }
+
+    @Test
+    fun `moving to the top an episode that's no longer queued changes nothing`() = runTest {
+        listOf("a", "b").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveToTop("gone")
+
+        assertEquals(listOf("a", "b"), uuids())
+        queue.sync()
+        assertEquals(emptyList(), backend.lastChanges)
+    }
+
+    @Test
     fun `moving up and down reorders upcoming episodes and records the full order`() = runTest {
         listOf("a", "b", "c", "d").forEach { queue.playLast(item(it)) }
 
@@ -285,3 +334,6 @@ class UpNextQueueTest {
         assertEquals(listOf(QueueAction.REMOVE, QueueAction.PLAY_NEXT), backend.lastChanges.map { it.action })
     }
 }
+
+private fun decodeChanges(json: String): List<Any> =
+    kotlinx.serialization.json.Json.parseToJsonElement(json).let { it as kotlinx.serialization.json.JsonArray }.toList()

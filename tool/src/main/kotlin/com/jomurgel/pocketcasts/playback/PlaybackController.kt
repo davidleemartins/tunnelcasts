@@ -4,6 +4,7 @@ import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.toQueueItem
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
@@ -14,11 +15,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +40,13 @@ data class NowPlaying(
 )
 
 const val PROGRESS_SAMPLE_INTERVAL_MS = 15_000L
+
+/**
+ * While an episode plays, its position goes to Pocket Casts at most this often.
+ * Each sample is saved on the phone; pausing, stopping or moving to another
+ * episode pushes straight away. Pushing every sample kept the radio awake.
+ */
+const val PROGRESS_PUSH_INTERVAL_MS = 5 * 60_000L
 
 /** Skip seeking when resuming within the first few seconds. */
 const val RESUME_MIN_POSITION_SEC = 5L
@@ -80,6 +91,9 @@ class PlaybackController(
     private var mirrorJobs = mutableListOf<Job>()
     private var lastRecordedSec = -1L
 
+    /** When progress last went out, on [elapsedNow]'s clock; null until the first push. */
+    private var lastPushAtMs: Long? = null
+
     /** The QueueItems currently loaded into the player, by player index. */
     private var loadedQueue: List<QueueItem> = emptyList()
     private var lastKnownIndex = 0
@@ -98,6 +112,12 @@ class PlaybackController(
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    /**
+     * [positionMs] cut to whole seconds, for what's drawn: the player reports
+     * four times a second, and the clocks only change once.
+     */
+    val shownPositionMs: Flow<Long> = _positionMs.map { it / 1000 * 1000 }.distinctUntilChanged()
 
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
@@ -160,7 +180,7 @@ class PlaybackController(
         playerMutex.withLock {
             recordCurrent()
             upNextQueue.playNow(episode.toQueueItem())
-            startQueuePlayback(resumePositionSec = episode.positionSec, durationSec = episode.durationSec)
+            startQueuePlayback(resumePositionSec = episode.resumeFromSec(), durationSec = episode.durationSec)
         }
         scope.launch { upNextQueue.sync() }
     }
@@ -244,7 +264,7 @@ class PlaybackController(
             val known = episodeLookup(head.episodeUuid)
             recordCurrent()
             startQueuePlayback(
-                resumePositionSec = known?.positionSec ?: 0,
+                resumePositionSec = known?.resumeFromSec() ?: 0,
                 durationSec = known?.durationSec ?: 0,
             )
         }
@@ -307,9 +327,10 @@ class PlaybackController(
         handle?.stop()
     }
 
+    /** Pauses while audio plays or is still loading; otherwise plays. */
     fun togglePlayPause() {
         val player = handle ?: return
-        if (player.isPlaying.value) {
+        if (player.isPlaying.value || _isPreparing.value) {
             _isPreparing.value = false
             player.pause()
         } else {
@@ -400,6 +421,7 @@ class PlaybackController(
         loadIntoPlayer(player, queue, startSec * 1000)
         player.play()
         lastRecordedSec = resumePositionSec
+        lastPushAtMs = elapsedNow()
         if (resumePositionSec > 0) {
             val current = queue.first()
             progressRepository.record(current.episodeUuid, current.podcastUuid, resumePositionSec, durationSec)
@@ -527,7 +549,7 @@ class PlaybackController(
         samplerJob = scope.launch {
             while (true) {
                 delay(PROGRESS_SAMPLE_INTERVAL_MS)
-                recordCurrent()
+                recordCurrent(pushNow = false)
             }
         }
     }
@@ -560,17 +582,25 @@ class PlaybackController(
         upNextQueue.sync()
     }
 
-    private suspend fun recordCurrent() {
+    /**
+     * Saves where the episode is. [pushNow] false is the sampler: it pushes only
+     * once [PROGRESS_PUSH_INTERVAL_MS] has passed since the last push.
+     */
+    private suspend fun recordCurrent(pushNow: Boolean = true) {
         if (settling) return
         val playing = _nowPlaying.value ?: return
         val positionSec = _positionMs.value / 1000
         if (positionSec == lastRecordedSec) return
         lastRecordedSec = positionSec
+        val now = elapsedNow()
+        val push = pushNow || lastPushAtMs.let { it == null || now - it >= PROGRESS_PUSH_INTERVAL_MS }
+        if (push) lastPushAtMs = now
         progressRepository.record(
             playing.episodeUuid,
             playing.podcastUuid,
             positionSec,
             currentDurationMs(playing) / 1000,
+            push = push,
         )
     }
 
@@ -581,6 +611,12 @@ class PlaybackController(
     private suspend fun currentDurationMs(playing: NowPlaying): Long =
         episodeLookup(playing.episodeUuid)?.durationSec?.takeIf { it > 0 }?.times(1000) ?: _durationMs.value
 }
+
+/**
+ * Where playing this episode starts. A played one starts over: its saved
+ * position is its end, and resuming there would finish it again at once.
+ */
+private fun EpisodeEntity.resumeFromSec(): Long = if (playStatus == PlayStatus.COMPLETE) 0 else positionSec
 
 sealed interface PlayNowResult {
     data object Started : PlayNowResult

@@ -10,6 +10,7 @@ import com.jomurgel.pocketcasts.data.db.ArtworkDao
 import com.jomurgel.pocketcasts.data.db.ArtworkEntity
 import java.io.IOException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -102,6 +103,19 @@ class ArtworkRepositoryTest {
         assertEquals(ArtworkEntity("p1", "etag-p1", now), dao.rows["p1"])
         assertNotNull(repo.path("p1", CoverSize.SMALL))
         assertEquals(1, repo.versions.value["p1"])
+    }
+
+    @Test
+    fun `a cover that lands after everything was cleared isn't written`() = runTest {
+        val repo = repo(slow = true)
+        val refreshing = launch { repo.refresh(listOf("p1")) }
+        runCurrent()
+
+        repo.clearAll()
+        refreshing.join()
+
+        assertTrue(files.files.isEmpty(), "left behind: ${files.files.keys}")
+        assertEquals(null, dao.rows["p1"])
     }
 
     @Test

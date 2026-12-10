@@ -20,7 +20,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-private val NOV_28 = LocalDate.of(2026, 11, 28).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+// This year's, so the dates read without a year whenever the tests run.
+private val NOV_28 = LocalDate.of(LocalDate.now().year, 11, 28).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 private const val DAY = 24 * 60 * 60 * 1000L
 
 private fun episode(

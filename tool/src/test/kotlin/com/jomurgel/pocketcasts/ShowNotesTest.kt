@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private class FakeShowNotesDao : ShowNotesDao {
     val rows = mutableMapOf<String, ShowNotesEntity>()
@@ -107,6 +108,25 @@ class ShowNotesBlocksTest {
             ),
             showNotesBlocks("<p>Topics:</p><ul><li>One</li><li>Two</li></ul><ol><li>First</li><li>Second</li></ol>"),
         )
+    }
+
+    @Test
+    fun `unclosed tags and comments parse in linear time`() {
+        val hostile = listOf("<a".repeat(200_000), "<!--".repeat(100_000), "<script>".repeat(50_000))
+        hostile.forEach { html ->
+            val started = System.nanoTime()
+            showNotesBlocks(html)
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue(ms < 2_000, "took ${ms}ms on ${html.take(10)}…")
+        }
+    }
+
+    @Test
+    fun `notes past the size cap are cut short, not dropped`() {
+        val long = "<p>" + "word ".repeat(100_000) + "</p><p>after</p>"
+        val blocks = showNotesBlocks(long)
+        assertTrue(blocks.isNotEmpty())
+        assertTrue(blocks.sumOf { it.text.length } <= 200_000)
     }
 
     @Test

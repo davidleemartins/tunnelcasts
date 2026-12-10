@@ -9,6 +9,8 @@ import com.jomurgel.pocketcasts.data.db.PendingProgressEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.sync.SyncException
 
+private const val BATCH_SIZE = 500
+
 /** An episode is "played" when within this many seconds of its end. */
 const val COMPLETE_THRESHOLD_SEC = 30L
 
@@ -31,8 +33,9 @@ class ProgressRepository(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
 
-    suspend fun record(episodeUuid: String, podcastUuid: String, positionSec: Long, durationSec: Long) {
-        write(episodeUuid, podcastUuid, positionSec, durationSec, progressStatus(positionSec, durationSec))
+    /** [push] false saves the position here and leaves it for the next push to carry. */
+    suspend fun record(episodeUuid: String, podcastUuid: String, positionSec: Long, durationSec: Long, push: Boolean = true) {
+        write(episodeUuid, podcastUuid, positionSec, durationSec, progressStatus(positionSec, durationSec), schedule = push)
     }
 
     /**
@@ -44,11 +47,29 @@ class ProgressRepository(
         write(episodeUuid, podcastUuid, durationSec, durationSec, PlayStatus.COMPLETE)
     }
 
-    /** Several finished at once, as "mark all played" does. One push job covers them all. */
+    /**
+     * Several finished at once, as "mark all played" does: written in batches
+     * rather than two writes an episode, since every write wakes every screen
+     * watching the episodes. One push job covers them all.
+     */
     suspend fun recordAllCompleted(episodes: List<EpisodeEntity>) {
         if (episodes.isEmpty()) return
-        episodes.forEach {
-            write(it.uuid, it.podcastUuid, it.durationSec, it.durationSec, PlayStatus.COMPLETE, schedule = false)
+        val timestamp = now()
+        // Kept under SQLite's oldest limit on bound values in one statement.
+        episodes.chunked(BATCH_SIZE).forEach { batch ->
+            episodeDao.markCompleted(batch.map { it.uuid }, timestamp)
+            pendingProgressDao.upsertAll(
+                batch.map {
+                    PendingProgressEntity(
+                        episodeUuid = it.uuid,
+                        podcastUuid = it.podcastUuid,
+                        positionSec = it.durationSec,
+                        durationSec = it.durationSec,
+                        status = PlayStatus.COMPLETE,
+                        queuedAt = timestamp,
+                    )
+                },
+            )
         }
         schedulePush()
     }

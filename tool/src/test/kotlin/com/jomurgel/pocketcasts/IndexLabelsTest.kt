@@ -7,12 +7,16 @@ import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.ui.IndexValue
+import com.jomurgel.pocketcasts.ui.downloadLine
 import com.jomurgel.pocketcasts.ui.downloadsSummary
 import com.jomurgel.pocketcasts.ui.downloadsValue
 import com.jomurgel.pocketcasts.ui.formatSpeed
 import com.jomurgel.pocketcasts.ui.inProgressSummary
+import com.jomurgel.pocketcasts.ui.knownDuration
 import com.jomurgel.pocketcasts.ui.podcastsSummary
 import com.jomurgel.pocketcasts.ui.podcastsValue
+import com.jomurgel.pocketcasts.ui.shortDate
+import com.jomurgel.pocketcasts.ui.starredLine
 import com.jomurgel.pocketcasts.ui.starredSummary
 import com.jomurgel.pocketcasts.ui.syncedLabel
 import com.jomurgel.pocketcasts.ui.timeLeftSec
@@ -146,5 +150,25 @@ class IndexLabelsTest {
     fun `speeds drop a trailing zero`() {
         assertEquals("1×", formatSpeed(1.0f))
         assertEquals("1.2×", formatSpeed(1.2f))
+    }
+
+    @Test
+    fun `dates carry the year only when it isn't this year`() {
+        val utc = java.time.ZoneOffset.UTC
+        fun at(y: Int, m: Int, d: Int) = java.time.LocalDate.of(y, m, d).atStartOfDay(utc).toInstant().toEpochMilli()
+        val now = at(2026, 12, 10)
+        assertEquals("Dec 8", shortDate(at(2026, 12, 8), now, utc))
+        assertEquals("Dec 8, 2019", shortDate(at(2019, 12, 8), now, utc))
+        assertEquals("Jan 3, 2027", shortDate(at(2027, 1, 3), now, utc))
+    }
+
+    @Test
+    fun `an unknown length is left out rather than shown as 0s`() {
+        val unknown = episode("e1", durationSec = 0)
+        assertEquals(null, knownDuration(0))
+        assertEquals(shortDate(unknown.publishedAt), starredLine(unknown))
+        assertEquals("62 MB", downloadLine(unknown, 62_000_000))
+        assertEquals("1h 5m · 62 MB", downloadLine(episode("e2", durationSec = 3_900), 62_000_000))
+        assertEquals(IndexValue("2"), upNextValue(listOf(queued("now"), queued("a"), queued("b")), emptyMap()))
     }
 }
