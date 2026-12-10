@@ -133,6 +133,7 @@ object AppGraph {
                 upNextQueue = upNextQueue(context),
                 episodeLookup = { uuid -> db(context).episodeDao().get(uuid) },
                 podcastTitleLookup = { uuid -> db(context).podcastDao().get(uuid)?.title ?: "" },
+                noDirectStream = TunnelcastsGraph.tunnelShows(context)::isTunneled, // Tunnelcasts: tunnel shows never stream
             ).also { playback = it }
         }
     }

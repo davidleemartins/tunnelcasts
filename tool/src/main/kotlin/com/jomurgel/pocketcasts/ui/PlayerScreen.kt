@@ -314,6 +314,7 @@ class PlayerScreen(
                             variant = LightTextVariant.Detail,
                         )
                     }
+                    TunnelPlayerNote(com.jomurgel.pocketcasts.TunnelcastsGraph.tunnelShows(lightContext), nowPlaying) // Tunnelcasts
 
                     if (nowPlaying != null) {
                         Row(

@@ -15,13 +15,15 @@ import androidx.compose.ui.unit.dp
 import com.jomurgel.pocketcasts.data.TunnelShows
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.thelightphone.sdk.ui.LightText
 import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-// Tunnelcasts' additions to Slowcast's show and episode screens. Each screen calls in here with
+// Tunnelcasts' additions to Slowcast's show, episode and player screens. Each screen calls in here with
 // one line, so upstream changes to those screens merge cleanly.
 
 /** The show's "Download through tunnel" switch, under SORT on the episode list. Off by default. */
@@ -49,7 +51,7 @@ internal fun tunnelToggleLabel(on: Boolean) =
 
 /**
  * On the episode screen of a tunnel show: why its last tunnel download failed, and a reminder
- * that playing it without a download streams it directly. Nothing for other shows.
+ * that it plays only after it's downloaded. Nothing for other shows.
  */
 @Composable
 fun TunnelEpisodeNote(shows: TunnelShows, episode: EpisodeEntity) {
@@ -68,10 +70,32 @@ fun TunnelEpisodeNote(shows: TunnelShows, episode: EpisodeEntity) {
 internal fun tunnelEpisodeNote(tunneled: Boolean, downloadState: Int, failure: String?): String? {
     if (!tunneled) return null
     return when (downloadState) {
-        DownloadState.DONE, DownloadState.QUEUED, DownloadState.DOWNLOADING -> "This show downloads through the tunnel."
-        DownloadState.FAILED -> (failure?.let { "$it " } ?: "") + STREAMS_DIRECTLY
-        else -> "This show downloads through the tunnel. $STREAMS_DIRECTLY"
+        DownloadState.DONE -> "This show downloads through the tunnel."
+        DownloadState.FAILED -> (failure?.let { "$it " } ?: "") + PLAYS_AFTER_DOWNLOAD
+        else -> "This show downloads through the tunnel. $PLAYS_AFTER_DOWNLOAD"
     }
 }
 
-private const val STREAMS_DIRECTLY = "Playing it before it's downloaded streams it directly, not through the tunnel."
+/**
+ * On the player, when the episode it holds belongs to a tunnel show and isn't downloaded: why it
+ * won't play. The player stops on it rather than streaming it directly.
+ */
+@Composable
+fun TunnelPlayerNote(shows: TunnelShows, nowPlaying: NowPlaying?) {
+    val podcastUuid = nowPlaying?.podcastUuid
+    val tunneled by remember(podcastUuid) {
+        if (podcastUuid == null) flowOf(false) else shows.tunneled(podcastUuid)
+    }.collectAsState(initial = false)
+    tunnelPlayerNote(tunneled, nowPlaying)?.let {
+        LightText(text = it, variant = LightTextVariant.Detail)
+    }
+}
+
+internal fun tunnelPlayerNote(tunneled: Boolean, nowPlaying: NowPlaying?): String? =
+    if (tunneled && nowPlaying != null && !nowPlaying.fromDownload) {
+        "This show downloads through the tunnel, so this episode plays only after it's downloaded. Tap DOWNLOAD."
+    } else {
+        null
+    }
+
+private const val PLAYS_AFTER_DOWNLOAD = "It plays only after it's downloaded, never streamed directly."

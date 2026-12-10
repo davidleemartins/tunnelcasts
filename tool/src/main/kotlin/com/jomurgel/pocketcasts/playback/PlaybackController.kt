@@ -72,6 +72,8 @@ class PlaybackController(
     private val podcastTitleLookup: suspend (String) -> String = { "" },
     /** Monotonic, so the sleep timer ignores changes to the phone's clock. */
     private val elapsedNow: () -> Long = { System.nanoTime() / 1_000_000 },
+    // Tunnelcasts: true for shows set to download through the tunnel, which never stream.
+    private val noDirectStream: suspend (String) -> Boolean = { false },
 ) {
     private var handle: PlayerHandle? = null
     private var samplerJob: Job? = null
@@ -142,6 +144,7 @@ class PlaybackController(
         podcastTitle: String,
         newHandle: () -> PlayerHandle,
     ): PlayNowResult {
+        if (episode.filePath == null && tunnelBlocksStreaming(episode.podcastUuid, noDirectStream)) return PlayNowResult.Failed(TUNNEL_PLAY_AFTER_DOWNLOAD) // Tunnelcasts
         val attached = try {
             attach(newHandle)
         } catch (error: Exception) {
@@ -398,6 +401,7 @@ class PlaybackController(
 
     private suspend fun QueueItem.toAudioItem(known: EpisodeEntity?): LightAudioItem {
         val source = known?.filePath?.let { LightAudioSource.FileSource(File(it)) }
+            ?: tunnelSourceInsteadOfStream(podcastUuid, noDirectStream) // Tunnelcasts
             ?: LightAudioSource.UrlSource(known?.audioUrl?.takeIf { it.isNotBlank() } ?: audioUrl)
         return LightAudioItem(
             source = source,
