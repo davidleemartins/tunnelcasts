@@ -19,6 +19,11 @@ import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.sync.PocketCastsSyncBackend
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.data.ShowNotesRepository
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.BitmapCoverDecoder
+import com.jomurgel.pocketcasts.data.artwork.BitmapCoverEncoder
+import com.jomurgel.pocketcasts.data.artwork.FileCoverFiles
+import com.jomurgel.pocketcasts.data.artwork.HttpCoverFetcher
 import com.jomurgel.pocketcasts.data.StreamOnMetered
 import com.jomurgel.pocketcasts.ui.MiniPlayerModel
 import com.jomurgel.pocketcasts.ui.PlayControl
@@ -29,7 +34,10 @@ import com.thelightphone.sdk.buildDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -73,6 +81,9 @@ object AppGraph {
 
     @Volatile
     private var notes: ShowNotesRepository? = null
+
+    @Volatile
+    private var covers: ArtworkRepository? = null
 
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
@@ -195,6 +206,39 @@ object AppGraph {
         scope = scope,
     )
 
+    /**
+     * Covers, and the work that keeps them current: after every clean library
+     * refresh, and whenever Show artwork is turned on. Turning it off stops
+     * whatever is fetching.
+     */
+    fun artwork(context: SealedLightContext): ArtworkRepository {
+        return covers ?: synchronized(this) {
+            covers ?: buildArtwork(context).also { covers = it }
+        }
+    }
+
+    private fun buildArtwork(context: SealedLightContext): ArtworkRepository {
+        val prefs = libraryPrefs(context)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val repository = ArtworkRepository(
+            dao = db(context).artworkDao(),
+            fetcher = HttpCoverFetcher(httpClient),
+            decoder = BitmapCoverDecoder,
+            encoder = BitmapCoverEncoder,
+            files = FileCoverFiles(File(context.filesDir, "artwork")),
+            enabled = { prefs.showArtwork.first() },
+            unmetered = { networkPolicy(context).allowsBackgroundWork() },
+            modeFor = { prefs.artworkMode(it).first() },
+            scope = scope,
+        )
+        scope.launch {
+            combine(prefs.showArtwork, libraryRepository(context).refreshedAt) { on, _ -> on }.collectLatest { on ->
+                if (on) repository.refresh(db(context).podcastDao().allUuids()) else repository.cancelRequests()
+            }
+        }
+        return repository
+    }
+
     fun showNotes(context: SealedLightContext): ShowNotesRepository {
         return notes ?: synchronized(this) {
             notes ?: ShowNotesRepository(
@@ -241,6 +285,7 @@ object AppGraph {
             episodeDao = db.episodeDao(),
             syncMetaDao = db.syncMetaDao(),
             pruneShowPrefs = libraryPrefs(context)::pruneShows,
+            onShowRemoved = { artwork(context).remove(it) },
         )
     }
 
@@ -255,6 +300,7 @@ object AppGraph {
         downloadManager(context).cancelInFlight()
         downloadManager(context).clearAll()
         upNextQueue(context).reset()
+        artwork(context).clearAll()
         withContext(Dispatchers.IO) { db(context).clearAllTables() }
     }
 }

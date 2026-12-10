@@ -9,9 +9,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.data.ArtworkMode
 import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.playback.PlaybackController
@@ -28,6 +30,7 @@ import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ShowAction { MARK_ALL_PLAYED, UNSUBSCRIBE }
 
@@ -48,8 +52,23 @@ class ShowSettingsViewModel(
     private val library: LibraryRepository,
     private val libraryPrefs: LibraryPrefs,
     private val controller: PlaybackController,
+    private val artwork: ArtworkRepository,
     private val podcastUuid: String,
 ) : LightViewModel<Unit>() {
+
+    val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
+
+    val artworkMode: StateFlow<ArtworkMode> = libraryPrefs.artworkMode(podcastUuid)
+        .stateIn(viewModelScope, SharingStarted.Lazily, ArtworkMode.AUTO)
+
+    /** Converted again from the kept original, so changing it needs no network. */
+    fun cycleArtworkMode() {
+        viewModelScope.launch {
+            libraryPrefs.cycleArtworkMode(podcastUuid)
+            withContext(Dispatchers.IO) { artwork.reconvert(podcastUuid) }
+        }
+    }
 
     val title: StateFlow<String> = library.podcasts
         .map { list -> list.firstOrNull { it.uuid == podcastUuid }?.title.orEmpty() }
@@ -112,6 +131,7 @@ class ShowSettingsScreen(
         library = AppGraph.libraryRepository(lightContext),
         libraryPrefs = AppGraph.libraryPrefs(lightContext),
         controller = AppGraph.playbackController(lightContext),
+        artwork = AppGraph.artwork(lightContext),
         podcastUuid = podcastUuid,
     )
 
@@ -122,6 +142,8 @@ class ShowSettingsScreen(
         val unfinishedCount by viewModel.unfinishedCount.collectAsState()
         val confirming by viewModel.confirming.collectAsState()
         val unsubscribe by viewModel.unsubscribe.collectAsState()
+        val showArtwork by viewModel.showArtwork.collectAsState()
+        val artworkMode by viewModel.artworkMode.collectAsState()
 
         // Leaving any sooner would take the view model, and the unsubscribe it's running, with it.
         LaunchedEffect(unsubscribe) { if (unsubscribe == UnsubscribeState.DONE) goBack(Unit) }
@@ -161,6 +183,11 @@ class ShowSettingsScreen(
                     onClick = viewModel::tapMarkAllPlayed,
                     enabled = unfinishedCount > 0,
                 )
+
+                if (showArtwork) {
+                    SectionLabel("DISPLAY")
+                    SettingsRow("Artwork", viewModel::cycleArtworkMode, end = RowEnd.Value(artworkMode.label))
+                }
 
                 // Drawn now so the layout doesn't shift when they arrive; they do nothing yet.
                 SectionLabel("PLAYBACK · LATER")

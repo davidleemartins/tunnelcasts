@@ -141,6 +141,8 @@ class HomeScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<HomeViewM
         // Touch the download manager at startup: its init recovers
         // interrupted downloads and sweeps orphaned files.
         val downloads = AppGraph.downloadManager(lightContext)
+        // And the covers, whose upkeep runs from the moment they're built.
+        AppGraph.artwork(lightContext)
         return HomeViewModel(
             AppGraph.authRepository(lightContext),
             AppGraph.libraryRepository(lightContext),

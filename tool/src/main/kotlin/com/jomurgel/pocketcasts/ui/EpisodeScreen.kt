@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,10 +20,13 @@ import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.ShowNotes
 import com.jomurgel.pocketcasts.data.ShowNotesRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
@@ -30,6 +34,7 @@ import com.jomurgel.pocketcasts.data.toQueueItem
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.ui.components.ActionButton
 import com.jomurgel.pocketcasts.ui.components.BarAction
+import com.jomurgel.pocketcasts.ui.components.CoverImage
 import com.jomurgel.pocketcasts.ui.components.FullScreenPanel
 import com.jomurgel.pocketcasts.ui.components.MenuRow
 import com.jomurgel.pocketcasts.ui.components.OverlayState
@@ -80,8 +85,13 @@ class EpisodeViewModel(
     private val controller: PlaybackController,
     showNotes: ShowNotesRepository,
     playControl: (CoroutineScope) -> PlayControl,
+    libraryPrefs: LibraryPrefs,
+    val artwork: ArtworkRepository,
     private val episodeUuid: String,
 ) : LightViewModel<Unit>() {
+
+    val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
 
     val play = playControl(viewModelScope)
 
@@ -182,6 +192,8 @@ class EpisodeScreen(
         controller = AppGraph.playbackController(lightContext),
         showNotes = AppGraph.showNotes(lightContext),
         playControl = { AppGraph.playControl(lightContext, it) },
+        libraryPrefs = AppGraph.libraryPrefs(lightContext),
+        artwork = AppGraph.artwork(lightContext),
         episodeUuid = episodeUuid,
     )
 
@@ -195,6 +207,7 @@ class EpisodeScreen(
         val failure by viewModel.play.failure.collectAsState()
         val playingUuid by viewModel.play.playingUuid.collectAsState()
         val menu by viewModel.menu.open.collectAsState()
+        val showArtwork by viewModel.showArtwork.collectAsState()
 
         LaunchedEffect(Unit) { viewModel.play.openPlayer.collect { openPlayer() } }
 
@@ -228,7 +241,7 @@ class EpisodeScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 scrollBarPosition = LightScrollBarPosition.Inside,
             ) {
-                Header(current, show)
+                Header(current, show, showArtwork)
                 Buttons(current, show, queuePlace, playing = playingUuid == current.uuid)
                 (failure ?: status)?.let {
                     SlowText(
@@ -244,11 +257,24 @@ class EpisodeScreen(
     }
 
     @Composable
-    private fun Header(episode: EpisodeEntity, show: String) {
+    private fun Header(episode: EpisodeEntity, show: String, showArtwork: Boolean) {
         Column(Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp())) {
-            SlowText(episodeHeaderMeta(episode), SlowStyle.META, secondary = true, maxLines = 1)
-            SlowText(episode.title, SlowStyle.MENU, maxLines = 3)
-            if (show.isNotBlank()) SlowText(show, SlowStyle.META, secondary = true, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(32.lp3Dp())) {
+                if (showArtwork) {
+                    CoverImage(
+                        viewModel.artwork,
+                        episode.podcastUuid,
+                        show,
+                        CoverSize.SMALL,
+                        Modifier.padding(top = 12.lp3Dp()).size(200.lp3Dp()),
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    SlowText(episodeHeaderMeta(episode), SlowStyle.META, secondary = true, maxLines = 1)
+                    SlowText(episode.title, SlowStyle.MENU, maxLines = 3)
+                    if (show.isNotBlank()) SlowText(show, SlowStyle.META, secondary = true, maxLines = 1)
+                }
+            }
             if (episode.playStatus == PlayStatus.IN_PROGRESS && episode.durationSec > 0) {
                 Row(
                     modifier = Modifier.padding(top = 20.lp3Dp()),

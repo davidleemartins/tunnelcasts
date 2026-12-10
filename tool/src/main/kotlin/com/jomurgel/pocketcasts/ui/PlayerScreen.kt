@@ -26,8 +26,11 @@ import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
+import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.isDownloaded
@@ -39,6 +42,7 @@ import com.jomurgel.pocketcasts.playback.SleepChoice
 import com.jomurgel.pocketcasts.playback.SleepTimer
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.BottomSheet
+import com.jomurgel.pocketcasts.ui.components.CoverImage
 import com.jomurgel.pocketcasts.ui.components.FullScreenPanel
 import com.jomurgel.pocketcasts.ui.components.MenuRow
 import com.jomurgel.pocketcasts.ui.components.OverlayState
@@ -76,8 +80,13 @@ class PlayerViewModel(
     private val downloadManager: DownloadManager,
     private val stateRepository: EpisodeStateRepository,
     private val gate: StreamGate,
+    libraryPrefs: LibraryPrefs,
+    val artwork: ArtworkRepository,
     newHandle: () -> PlayerHandle,
 ) : LightViewModel<Unit>() {
+
+    val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
 
     val nowPlaying = controller.nowPlaying
     val isPreparing = controller.isPreparing
@@ -210,6 +219,8 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
         downloadManager = AppGraph.downloadManager(lightContext),
         stateRepository = AppGraph.episodeStateRepository(lightContext),
         gate = AppGraph.streamGate(lightContext),
+        libraryPrefs = AppGraph.libraryPrefs(lightContext),
+        artwork = AppGraph.artwork(lightContext),
         newHandle = ::newPlayerHandle,
     )
 
@@ -229,6 +240,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
         val currentEpisode by viewModel.currentEpisode.collectAsState()
         val sleepTimer by viewModel.sleepTimer.collectAsState()
         val panel by viewModel.panel.open.collectAsState()
+        val showArtwork by viewModel.showArtwork.collectAsState()
         var scrubbing by remember { mutableStateOf<Float?>(null) }
 
         // The countdown only needs redrawing while it runs.
@@ -248,8 +260,8 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
         val localIsCurrent = nowPlaying != null &&
             (playing || nowPlaying?.episodeUuid == head?.episodeUuid || head == null)
         val shown: Shown? = when {
-            localIsCurrent -> nowPlaying?.let { Shown(it.episodeTitle, it.podcastTitle, currentEpisode) }
-            head != null -> Shown(head.title, queueHeadShow, queueHeadEpisode, synced = true)
+            localIsCurrent -> nowPlaying?.let { Shown(it.episodeTitle, it.podcastUuid, it.podcastTitle, currentEpisode) }
+            head != null -> Shown(head.title, head.podcastUuid, queueHeadShow, queueHeadEpisode, synced = true)
             else -> null
         }
         val clockDurationMs = shownDurationMs(durationMs, shown?.episode)
@@ -290,6 +302,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
             ) {
                 Info(
                     shown = shown,
+                    showArtwork = showArtwork,
                     status = attachError
                         ?: playbackError?.let { "Playback problem (${it.kind}). Try again." }
                         ?: "Synced from your other devices. Press play to resume.".takeIf { shown?.synced == true }
@@ -316,15 +329,31 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
     }
 
     /** What the screen describes: the loaded episode, or the synced head before it loads. */
-    private data class Shown(val title: String, val show: String, val episode: EpisodeEntity?, val synced: Boolean = false)
+    private data class Shown(
+        val title: String,
+        val podcastUuid: String,
+        val show: String,
+        val episode: EpisodeEntity?,
+        val synced: Boolean = false,
+    )
 
     @Composable
-    private fun Info(shown: Shown?, status: String?) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.lp3Dp())) {
-            if (shown == null) {
-                SlowText("Nothing playing. Pick an episode from a podcast.", SlowStyle.TITLE, secondary = true)
-                return@Column
+    private fun Info(shown: Shown?, showArtwork: Boolean, status: String?) {
+        if (shown == null) {
+            SlowText("Nothing playing. Pick an episode from a podcast.", SlowStyle.TITLE, secondary = true)
+            return
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(40.lp3Dp())) {
+            if (showArtwork) {
+                CoverImage(viewModel.artwork, shown.podcastUuid, shown.show, CoverSize.LARGE, Modifier.size(360.lp3Dp()))
             }
+            InfoText(shown, status)
+        }
+    }
+
+    @Composable
+    private fun InfoText(shown: Shown, status: String?) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.lp3Dp())) {
             SlowText(shown.title, SlowStyle.MENU, maxLines = 3)
             if (shown.show.isNotBlank()) SlowText(shown.show, SlowStyle.META, secondary = true, maxLines = 2)
             shown.episode?.let { episode ->

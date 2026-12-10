@@ -1,9 +1,12 @@
 package com.jomurgel.pocketcasts.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -27,9 +30,12 @@ import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.ui.components.BarAction
+import com.jomurgel.pocketcasts.ui.components.CoverImage
 import com.jomurgel.pocketcasts.ui.components.EpisodeRow
 import com.jomurgel.pocketcasts.ui.components.SlowIcons
 import com.jomurgel.pocketcasts.ui.components.SlowList
@@ -117,8 +123,12 @@ class ShowViewModel(
     library: LibraryRepository,
     libraryPrefs: LibraryPrefs,
     playControl: (CoroutineScope) -> PlayControl,
+    val artwork: ArtworkRepository,
     private val podcastUuid: String,
 ) : LightViewModel<Unit>() {
+
+    val showArtwork: StateFlow<Boolean> = libraryPrefs.showArtwork
+        .stateIn(viewModelScope, SharingStarted.Lazily, false)
 
     /** Held here so coming back from an episode returns to the same spot. */
     val listState = LazyListState()
@@ -153,6 +163,7 @@ class ShowScreen(
         library = AppGraph.libraryRepository(lightContext),
         libraryPrefs = AppGraph.libraryPrefs(lightContext),
         playControl = { AppGraph.playControl(lightContext, it) },
+        artwork = AppGraph.artwork(lightContext),
         podcastUuid = podcastUuid,
     )
 
@@ -166,6 +177,7 @@ class ShowScreen(
         val ui by viewModel.ui.collectAsState()
         val playingUuid by viewModel.play.playingUuid.collectAsState()
         val failure by viewModel.play.failure.collectAsState()
+        val showArtwork by viewModel.showArtwork.collectAsState()
         val listState = viewModel.listState
 
         LaunchedEffect(Unit) { viewModel.play.openPlayer.collect { openPlayer() } }
@@ -191,7 +203,7 @@ class ShowScreen(
             },
         ) {
             SlowList(state = listState, typicalRowPx = 220, modifier = Modifier.weight(1f)) {
-                item(key = "header") { Header(ui) }
+                item(key = "header") { Header(ui, showArtwork) }
                 item(key = "filter") {
                     SlowText(
                         text = showFilterLine(ui.view),
@@ -235,18 +247,32 @@ class ShowScreen(
     }
 
     @Composable
-    private fun Header(ui: ShowUi) {
+    private fun Header(ui: ShowUi, showArtwork: Boolean) {
         val podcast = ui.podcast
-        Column(Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp())) {
-            if (podcast == null) {
-                SlowText("This show isn't in your library.", SlowStyle.TITLE, secondary = true)
-                return@Column
+        if (podcast == null) {
+            SlowText(
+                text = "This show isn't in your library.",
+                style = SlowStyle.TITLE,
+                secondary = true,
+                modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp()),
+            )
+            return
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp()),
+            horizontalArrangement = Arrangement.spacedBy(40.lp3Dp()),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            if (showArtwork) {
+                CoverImage(viewModel.artwork, podcast.uuid, podcast.title, CoverSize.SMALL, Modifier.size(240.lp3Dp()))
             }
-            SlowText(podcast.title, SlowStyle.DISPLAY, maxLines = 2)
-            if (podcast.author.isNotBlank()) {
-                SlowText(podcast.author, SlowStyle.META, secondary = true, maxLines = 1)
+            Column(Modifier.weight(1f)) {
+                SlowText(podcast.title, SlowStyle.DISPLAY, maxLines = 2)
+                if (podcast.author.isNotBlank()) {
+                    SlowText(podcast.author, SlowStyle.META, secondary = true, maxLines = 1)
+                }
+                SlowText(ui.counts, SlowStyle.META, secondary = true, maxLines = 1)
             }
-            SlowText(ui.counts, SlowStyle.META, secondary = true, maxLines = 1)
         }
     }
 

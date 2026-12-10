@@ -23,4 +23,5 @@ abstract class PocketCastsDatabase : RoomDatabase() {
     abstract fun pendingEpisodeStateDao(): PendingEpisodeStateDao
     abstract fun syncMetaDao(): SyncMetaDao
     abstract fun showNotesDao(): ShowNotesDao
+    abstract fun artworkDao(): ArtworkDao
 }

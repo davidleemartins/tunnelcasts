@@ -283,6 +283,20 @@ interface ShowNotesDao {
 }
 
 @Dao
+interface ArtworkDao {
+
+    @Query("SELECT * FROM artwork WHERE podcast_uuid = :podcastUuid")
+    suspend fun get(podcastUuid: String): ArtworkEntity?
+
+    // Nothing references artwork, so a replace here can't cascade anywhere.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ArtworkEntity)
+
+    @Query("DELETE FROM artwork")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface SyncMetaDao {
 
     @Query("SELECT value FROM sync_meta WHERE `key` = :key")

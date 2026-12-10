@@ -32,7 +32,7 @@ fun Number.lp3Sp(): TextUnit = (toFloat() * LocalConfiguration.current.screenHei
 /**
  * The comps' type, in LP3 px. Each size is one of the SDK's own (comp px x
  * 600/1240): DISPLAY is heading, MENU and PILL subheading, TITLE and CONTROL paragraph, META,
- * LABEL, ACTION and COUNT detail, BUTTON, FINE and BADGE superfine. Weights
+ * LABEL, ACTION, COUNT and BADGE_LARGE detail, BUTTON, FINE and BADGE superfine. Weights
  * and tracking come from the comps.
  */
 enum class SlowStyle(
@@ -53,6 +53,7 @@ enum class SlowStyle(
     BUTTON(33, 40, FontWeight.Medium, 0.08f),
     FINE(33, 40, FontWeight.Normal),
     BADGE(33, 40, FontWeight.Bold),
+    BADGE_LARGE(41, 50, FontWeight.Bold),
 }
 
 @Composable
