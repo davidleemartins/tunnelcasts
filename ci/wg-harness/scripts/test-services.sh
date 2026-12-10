@@ -21,6 +21,7 @@ rm -f truststore.p12
 keytool -importcert -noprompt -storetype PKCS12 -keystore truststore.p12 -storepass testtrust -alias tunnel-test-ca -file ca.pem >/dev/null
 
 head -c $((50 * 1024 * 1024)) /dev/urandom > www/blob.bin
+printf "small file for the overlap test\n" > www/small.txt
 sha256sum www/blob.bin | cut -d' ' -f1 > blob.sha256
 
 dnsmasq --interface=wgpeer0 --bind-interfaces --listen-address=$PEER_IP --no-hosts \
