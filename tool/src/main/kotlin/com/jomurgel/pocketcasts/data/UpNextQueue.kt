@@ -4,6 +4,7 @@ import com.jomurgel.pocketcasts.data.db.SyncMetaDao
 import com.jomurgel.pocketcasts.data.db.SyncMetaEntity
 import com.jomurgel.pocketcasts.data.sync.QueueAction
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
+import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,8 @@ data class QueueChange(
     val action: Int,
     val modifiedAtMs: Long,
     val item: QueueItem?,
+    /** The full order, for a REPLACE. */
+    val items: List<QueueItem>? = null,
 )
 
 private const val KEY_QUEUE = "up_next_queue"
@@ -123,6 +126,30 @@ class UpNextQueue(
         }
     }
 
+    /** One place earlier, but never ahead of the episode playing. */
+    suspend fun moveUp(episodeUuid: String) = swapWithNeighbour(episodeUuid, -1)
+
+    /** One place later. */
+    suspend fun moveDown(episodeUuid: String) = swapWithNeighbour(episodeUuid, +1)
+
+    /**
+     * Swaps an upcoming episode with the one beside it and records the whole
+     * new order as one REPLACE. The episode playing (index 0) stays put.
+     */
+    private suspend fun swapWithNeighbour(episodeUuid: String, step: Int) {
+        mutex.withLock {
+            ensureLoaded()
+            val queue = _queue.value
+            val from = queue.indexOfFirst { it.episodeUuid == episodeUuid }
+            val to = from + step
+            if (from < 1 || to < 1 || to > queue.lastIndex) return
+            val reordered = queue.toMutableList().apply { add(to, removeAt(from)) }
+            _queue.value = reordered
+            writeQueue(reordered)
+            appendChange(QueueChange(QueueAction.REPLACE, now(), item = null, items = reordered))
+        }
+    }
+
     /** Move an upcoming episode to just after the current one. */
     suspend fun moveToTop(episodeUuid: String) {
         val item = _queue.value.firstOrNull { it.episodeUuid == episodeUuid } ?: return
@@ -155,7 +182,7 @@ class UpNextQueue(
             readWatermark() to readChanges()
         }
         val result = try {
-            backend.syncUpNext(watermark, pending.map { it.toRemote() })
+            backend.syncUpNext(watermark, supersede(pending).map { it.toRemote() })
         } catch (_: SyncException) {
             return false
         }
@@ -219,6 +246,17 @@ class UpNextQueue(
     }
 }
 
+/**
+ * A REPLACE carries the whole queue, so anything logged before the last one
+ * is already in it. Only that REPLACE and what came after it are sent. The
+ * log itself isn't trimmed here: sync clears exactly as many entries as it
+ * read, and edits made mid-flight sit after them.
+ */
+internal fun supersede(changes: List<QueueChange>): List<QueueChange> {
+    val last = changes.indexOfLast { it.action == QueueAction.REPLACE }
+    return if (last <= 0) changes else changes.drop(last)
+}
+
 private fun QueueChange.toRemote() = RemoteQueueChange(
     action = action,
     modifiedAtMs = modifiedAtMs,
@@ -226,6 +264,7 @@ private fun QueueChange.toRemote() = RemoteQueueChange(
     title = item?.title,
     audioUrl = item?.audioUrl,
     podcastUuid = item?.podcastUuid,
+    episodes = items?.map { RemoteQueueEpisode(it.episodeUuid, it.title, it.audioUrl, it.podcastUuid) },
 )
 
 fun com.jomurgel.pocketcasts.data.db.EpisodeEntity.toQueueItem(): QueueItem = QueueItem(

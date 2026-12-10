@@ -654,6 +654,24 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `seeking moves the player and the shown position together`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.seekTo(600_000)
+        assertEquals(600_000L, handle.seekedToMs)
+        assertEquals(600_000L, controller.positionMs.value)
+
+        controller.seekTo(-10)
+        assertEquals(0L, handle.seekedToMs)
+        controller.shutdownForTest()
+    }
+
+    @Test
     fun `mark all played finishes every one, moves the player on, and empties them from Up Next`() = runTest {
         val handle = FakePlayerHandle(this)
         val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
@@ -736,7 +754,7 @@ class PlaybackControllerTest {
         handle.positionMs.value = 600_000L
 
         controller.cycleSleepTimer()
-        assertEquals("SLEEP 15:00", controller.sleepLabel())
+        assertEquals("15:00", controller.sleepLabel())
         advanceTimeBy(15 * minute - 2_000)
         runCurrent()
         assertTrue(handle.isPlaying.value)
@@ -764,7 +782,7 @@ class PlaybackControllerTest {
         advanceTimeBy(5 * minute)
         controller.togglePlayPause()
         runCurrent()
-        assertEquals("SLEEP 5:00", controller.sleepLabel())
+        assertEquals("5:00", controller.sleepLabel())
 
         advanceTimeBy(5 * minute + 2_000)
         runCurrent()

@@ -1,5 +1,13 @@
 package com.jomurgel.pocketcasts
 
+import com.jomurgel.pocketcasts.data.api.pocketCastsJson
+import com.jomurgel.pocketcasts.data.sync.QueueAction
+import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
+import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
+import io.ktor.http.content.OutgoingContent
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlin.test.assertFalse
 import com.jomurgel.pocketcasts.data.api.AuthSession
 import com.jomurgel.pocketcasts.data.api.PocketCastsSyncApi
 import com.jomurgel.pocketcasts.data.api.pocketCastsHttpClient
@@ -155,5 +163,78 @@ class PocketCastsSyncBackendTest {
         val engine = MockEngine { respond("{}", HttpStatusCode.OK, jsonHeaders()) }
 
         assertFailsWith<SyncException.Server> { backendWith(engine).fetchSubscriptions() }
+    }
+
+    @Test
+    fun `a REPLACE sends the whole order with each episode`() = runTest {
+        var body = ""
+        val engine = MockEngine { request ->
+            assertEquals("/up_next/sync", request.url.encodedPath)
+            body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+            respond("""{"serverModified": 7}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        backendWith(engine).syncUpNext(
+            serverModified = 5,
+            changes = listOf(
+                RemoteQueueChange(
+                    action = QueueAction.REPLACE,
+                    modifiedAtMs = 99,
+                    episodeUuid = null,
+                    episodes = listOf(
+                        RemoteQueueEpisode("e1", "One", "https://cdn.test/e1.mp3", "p1"),
+                        RemoteQueueEpisode("e2", "Two", "https://cdn.test/e2.mp3", "p2"),
+                    ),
+                ),
+            ),
+        )
+        val change = pocketCastsJson.parseToJsonElement(body).jsonObject["upNext"]!!.jsonObject["changes"]!!.jsonArray[0].jsonObject
+        assertEquals("5", change["action"].toString())
+        assertNull(change["uuid"])
+        val episodes = change["episodes"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("\"e1\"", "\"e2\""), episodes.map { it["uuid"].toString() })
+        assertEquals("\"https://cdn.test/e2.mp3\"", episodes[1]["url"].toString())
+        assertEquals("\"p2\"", episodes[1]["podcast"].toString())
+    }
+
+    @Test
+    fun `other queue changes don't send an episode list`() = runTest {
+        var body = ""
+        val engine = MockEngine { request ->
+            body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+            respond("""{"serverModified": 7}""", HttpStatusCode.OK, jsonHeaders())
+        }
+        backendWith(engine).syncUpNext(5, listOf(RemoteQueueChange(QueueAction.REMOVE, 99, "e1")))
+        assertFalse("episodes" in body)
+    }
+
+    @Test
+    fun `unsubscribe posts the show's uuid`() = runTest {
+        var body = ""
+        val engine = MockEngine { request ->
+            assertEquals("/user/podcast/unsubscribe", request.url.encodedPath)
+            body = (request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()
+            respond("{}", HttpStatusCode.OK, jsonHeaders())
+        }
+        backendWith(engine).unsubscribe("p1")
+        assertEquals("""{"uuid":"p1"}""", body)
+    }
+
+    @Test
+    fun `a refused unsubscribe is an error`() = runTest {
+        val engine = MockEngine { respond("{}", HttpStatusCode.InternalServerError, jsonHeaders()) }
+        assertFailsWith<SyncException.Server> { backendWith(engine).unsubscribe("p1") }
+    }
+
+    @Test
+    fun `show notes come from the cache server, and a 404 means none`() = runTest {
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/mobile/episode/show_notes/e1" -> respond("""{"show_notes":"<p>Hi</p>"}""", HttpStatusCode.OK, jsonHeaders())
+                else -> respond("", HttpStatusCode.NotFound, jsonHeaders())
+            }
+        }
+        val api = PocketCastsSyncApi(pocketCastsHttpClient(engine), sessionWith(null), apiBase = "https://api.test", cacheBase = "https://cache.test")
+        assertEquals("<p>Hi</p>", api.showNotes("e1"))
+        assertNull(api.showNotes("missing"))
     }
 }

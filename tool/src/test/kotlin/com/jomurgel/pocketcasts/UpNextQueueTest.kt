@@ -225,4 +225,63 @@ class UpNextQueueTest {
         assertEquals(emptyList(), uuids())
         assertEquals(emptyMap(), dao.store.value)
     }
+
+    @Test
+    fun `moving up and down reorders upcoming episodes and records the full order`() = runTest {
+        listOf("a", "b", "c", "d").forEach { queue.playLast(item(it)) }
+
+        queue.moveUp("c")
+        assertEquals(listOf("a", "c", "b", "d"), uuids())
+        queue.moveDown("c")
+        assertEquals(listOf("a", "b", "c", "d"), uuids())
+
+        queue.sync()
+        val replace = backend.lastChanges.single()
+        assertEquals(QueueAction.REPLACE, replace.action)
+        assertEquals(listOf("a", "b", "c", "d"), replace.episodes?.map { it.uuid })
+    }
+
+    @Test
+    fun `the episode playing can't be moved, or passed`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveUp("b")
+        queue.moveDown("a")
+        queue.moveDown("c")
+
+        assertEquals(listOf("a", "b", "c"), uuids())
+        queue.sync()
+        assertEquals(emptyList(), backend.lastChanges)
+    }
+
+    @Test
+    fun `only the latest full order is sent, with whatever came after it`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        backend.throwOnSync = true
+        queue.sync()
+
+        queue.moveDown("b")
+        queue.moveUp("b")
+        queue.moveDown("b")
+        queue.playLast(item("d"))
+        backend.throwOnSync = false
+        queue.sync()
+
+        val sent = backend.lastChanges
+        assertEquals(listOf(QueueAction.REPLACE, QueueAction.PLAY_LAST), sent.map { it.action })
+        assertEquals(listOf("a", "c", "b"), sent[0].episodes?.map { it.uuid })
+    }
+
+    @Test
+    fun `moving to the top still goes as a remove and a play next`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveToTop("c")
+        queue.sync()
+
+        assertEquals(listOf("a", "c", "b"), uuids())
+        assertEquals(listOf(QueueAction.REMOVE, QueueAction.PLAY_NEXT), backend.lastChanges.map { it.action })
+    }
 }

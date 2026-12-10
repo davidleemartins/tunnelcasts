@@ -79,6 +79,9 @@ object QueueAction {
     const val PLAY_NEXT = 2
     const val PLAY_LAST = 3
     const val REMOVE = 4
+
+    /** The whole queue in a new order, now playing first. */
+    const val REPLACE = 5
 }
 
 data class RemoteQueueChange(
@@ -89,6 +92,8 @@ data class RemoteQueueChange(
     val audioUrl: String? = null,
     val podcastUuid: String? = null,
     val publishedIso: String? = null,
+    /** The full order, for [QueueAction.REPLACE] only. */
+    val episodes: List<RemoteQueueEpisode>? = null,
 )
 
 data class RemoteQueueEpisode(

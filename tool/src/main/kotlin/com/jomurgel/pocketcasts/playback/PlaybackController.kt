@@ -326,9 +326,22 @@ class PlaybackController(
         handle?.skipForward()
     }
 
+    /** Jump to [positionMs] in the episode playing, as dragging the seek bar does. */
+    fun seekTo(positionMs: Long) {
+        val player = handle ?: return
+        val target = positionMs.coerceAtLeast(0)
+        player.seekTo(target)
+        _positionMs.value = target
+    }
+
     /** Steps through off, 15, 30 and 60 minutes, and the end of the episode. */
     fun cycleSleepTimer() {
         setSleepTimer(_sleepTimer.value.next(elapsedNow()))
+    }
+
+    /** A choice from the sleep timer list. */
+    fun chooseSleepTimer(choice: SleepChoice) {
+        setSleepTimer(choice.timer(elapsedNow()))
     }
 
     fun sleepLabel(): String = _sleepTimer.value.label(elapsedNow())

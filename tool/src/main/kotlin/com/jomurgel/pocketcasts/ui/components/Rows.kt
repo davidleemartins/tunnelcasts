@@ -188,7 +188,7 @@ fun SettingsRow(
     }
 }
 
-/** The episode screen's square-ish buttons. [filled] marks the main one (PLAY or RESUME). */
+/** The episode screen's square-ish buttons, and Up Next's smaller ones. [filled] marks the main one, or one that's on. */
 @Composable
 fun ActionButton(
     label: String,
@@ -196,20 +196,24 @@ fun ActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     filled: Boolean = false,
+    heightPx: Int = 160,
+    iconPx: Int = 60,
+    enabled: Boolean = true,
 ) {
     val colors = LightThemeTokens.colors
     val shape = RoundedCornerShape(20.lp3Dp())
-    val ink = if (filled) colors.background else colors.content
+    val edge = if (enabled) colors.content else colors.contentSecondary
+    val ink = if (filled) colors.background else edge
     Column(
         modifier = modifier
-            .height(160.lp3Dp())
-            .background(if (filled) colors.content else colors.background, shape)
-            .border(5.lp3Dp(), colors.content, shape)
-            .lightClickable(role = Role.Button, onClick = onClick),
+            .height(heightPx.lp3Dp())
+            .background(if (filled) edge else colors.background, shape)
+            .border(5.lp3Dp(), edge, shape)
+            .lightClickable(enabled = enabled, role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.lp3Dp(), Alignment.CenterVertically),
     ) {
-        SlowIcon(icon, 60, tint = ink)
+        SlowIcon(icon, iconPx, tint = ink)
         SlowText(label, SlowStyle.BUTTON, color = ink, maxLines = 1)
     }
 }
