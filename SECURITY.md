@@ -110,17 +110,17 @@ Built, but only tested on the emulator so far.
 | Config parser rejects bad input without echoing keys | Unit tests (`WgConfigTest`) | Passes |
 | Crypto primitives match published test vectors (RFC 7693, RFC 8439, RFC 7748, XChaCha20 draft) | Unit tests (`WgCryptoTest`) | Passes |
 | The reused packet cipher matches the one-shot one byte for byte, rejects tampering, and no longer has the key once wiped | Unit tests (`WgCryptoTest`) | Passes |
-| Encryption and decryption speed for full-size packets | CI (`wireguard` job, `crypto` harness command) | CRYPTO_RESULT |
+| Encryption and decryption speed for full-size packets | CI (`wireguard` job, `crypto` harness command) | Passed: about 1,208 Mbit/s to encrypt and 812 Mbit/s to decrypt (1,155 and 781 with a new cipher per packet) |
 | Handshake, preshared key, cookie replies, forged responses, replay window | Unit tests (`WgHandshakeTest`) | Passes |
 | Handshake and data with a real WireGuard peer, including a run past three minutes for rekeying | CI (`wireguard` job) | Passes (kernel WireGuard peer: 250 of 250 pings over 3 handshakes) |
 | TCP over a simulated link with loss, duplication, corruption and reordering; every byte checked | Unit tests (`TcpOverLossyLinkTest`) | Passes |
 | SACK: agreed only when the server offers it, a block starts right after a lost segment and never covers it, duplicates come back as D-SACK | Unit tests (`TcpOverLossyLinkTest`, with a test server that reads SACK) | Passes |
 | DNS queries and answers, including bad and empty answers | Unit tests (`TunnelDnsTest`) | Passes |
-| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | CLEAN_RESULT |
-| Same download over a lossy link (netem: 40 ms delay, 1% loss) | CI (`wireguard` job) | LOSSY_RESULT |
-| Same download over a rough link (netem: 40 ms delay, 15 ms jitter that also reorders packets, 2% loss) | CI (`wireguard` job) | ROUGH_RESULT |
-| HTTP to HTTPS redirect stays in the tunnel | CI (`wireguard` job) | Passes (2.10 s, hash matches) |
-| Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 9 ms after the cancel, at about 5 MB) |
+| 50 MiB HTTPS download by host name through a real peer, hash checked | CI (`wireguard` job) | Passed: 52,428,800 bytes in 2.62 s (about 160 Mbit/s), hash matches |
+| Same download over a lossy link (netem: 40 ms delay, 1% loss) | CI (`wireguard` job) | Passed: 103.39 s (about 4.1 Mbit/s) |
+| Same download over a rough link (netem: 40 ms delay, 15 ms jitter that also reorders packets, 2% loss) | CI (`wireguard` job) | Passed: 197.82 s (about 2.1 Mbit/s) |
+| HTTP to HTTPS redirect stays in the tunnel | CI (`wireguard` job) | Passes (1.84 s, hash matches) |
+| Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 7 ms after the cancel, at about 5 MB) |
 | HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
 | ipinfo.io probe through a real peer | CI (`wireguard` job) | Passes (ipinfo.io answered through the peer) |
 | Store: import, rejecting bad files, deleting uploads, wrong key, tampered file, Remove config | Unit tests (`TunnelConfigStoreTest`, with a stand-in key) | Passes |
@@ -131,7 +131,7 @@ Built, but only tested on the emulator so far.
 | No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | Passes (about 140 KB of logcat, no key as base64, raw or hex) |
 | Per-show routing: tunnel shows through the tunnel, other shows unchanged, fail closed with a message, Pocket Casts addresses refused, config wiped after use | Unit tests (`TunnelDownloaderTest`, `TunnelDownloadManagerTest`) | Passes |
 | Per-show setting is off by default and kept per show | Unit tests (`TunnelShowsTest`, `TunnelcastsControlsTest`) | Passes |
-| Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | Passes (setting on: downloaded through the tunnel in 2.57 s, hash matches; setting off: left to the normal download; no config: failed with the "no tunnel config" message; server that doesn't answer: failed after 20.5 s with the "didn't connect" message; no data written in either failure) |
+| Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | Passes (setting on: downloaded through the tunnel in 1.83 s, hash matches; setting off: left to the normal download; no config: failed with the "no tunnel config" message; server that doesn't answer: failed after 20.35 s with the "didn't connect" message; no data written in either failure) |
 | Tunnel shows never stream: PLAY NOW refuses, a queued episode gets the stand-in file and never its web address, the player switches to the download once it lands, other shows still stream, an unreadable setting blocks streaming | Unit tests (`TunnelPlaybackTest`, `TunnelcastsControlsTest`) | Passes |
 | Ad check: the 5-second margin, finding the Spreaker episode number in addresses and redirect chains, reading Spreaker's answer, "not checked" reasons, the stored result, and that a broken check leaves the download done | Unit tests (`AdCheckTest`, `TunnelDownloaderTest`, `TunnelDownloadManagerTest`, `TunnelShowsTest`, `TunnelcastsControlsTest`) | Passes |
 | The redirect chain the ad check reads, from a real HTTP to HTTPS redirect through the tunnel | CI (`wireguard` job) | Passes (final address first: the HTTPS address, then the HTTP one it was redirected from) |
@@ -140,3 +140,5 @@ Built, but only tested on the emulator so far.
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
 | Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |
+
+The two lossy rows look slow, and that's mostly the server's side. On a link that drops packets at random, how fast a download goes is set by the sender's congestion control, not by the receiver. The CI test server most likely uses cubic, Linux's usual default, which slows down on every loss (that's a guess; the run doesn't print it). In local runs with cubic as the sender for both builds, a 40 ms, 1% loss link gave 2.9 Mbit/s before and after the speed pass. With a BBR sender on the same link it went from 17.3 to 123.2 Mbit/s, because SACK and the bigger window let it keep sending while holes get filled. Which one a podcast host's server uses isn't something Tunnelcasts can choose.
