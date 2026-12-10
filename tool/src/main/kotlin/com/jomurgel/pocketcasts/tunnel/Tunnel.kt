@@ -139,12 +139,12 @@ internal class TunnelSession(config: WgConfig, private val log: (String) -> Unit
 
     fun start() {
         wg.start()
-        // Linux reports double what it reserves for bookkeeping; use about a third.
-        val udpBuffer = wg.receiveBufferBytes
-        if (udpBuffer > 0) {
-            stack.receiveWindow = (udpBuffer / 3).coerceIn(64 * 1024, TcpConnection.RECEIVE_BUFFER)
-        }
-        log("receive window ${stack.receiveWindow / 1024} KiB")
+        // The TCP window stays at its full size whatever UDP buffer the OS
+        // gives us. Our receive thread empties that buffer as packets come in,
+        // so it only has to ride out short bursts; tying the window to it
+        // capped a 40 ms link near 7 Mbit/s with Linux's default buffer. If a
+        // burst does overflow it, SACK resends just what was dropped.
+        log("receive window ${stack.receiveWindow / 1024} KiB, UDP buffer ${wg.receiveBufferBytes / 1024} KiB")
     }
 
     override fun close() {
