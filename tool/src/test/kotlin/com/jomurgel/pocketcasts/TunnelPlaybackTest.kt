@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /** Tunnelcasts: episodes of a show set to download through the tunnel never stream directly. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TunnelPlaybackTest {
 
     private class Player : PlayerHandle {
@@ -183,7 +184,7 @@ class TunnelPlaybackTest {
 
     @Test
     fun `the stand-in file can't exist`() {
-        val file = (NOT_DOWNLOADED_SOURCE as LightAudioSource.FileSource).file
+        val file = NOT_DOWNLOADED_SOURCE.file
         assertFalse(file.exists())
         assertFalse(file.parentFile!!.isDirectory, "its folder is a device, so nothing can create it")
     }
