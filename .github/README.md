@@ -1,24 +1,19 @@
 # Tunnelcasts
 
-Tunnelcasts is a copy of [Slowcast](https://github.com/jomurgel/light-pocketcasts), jomurgel's Pocket Casts tool for the Light Phone III, with one thing added: episodes from shows you pick can download through a WireGuard tunnel to a VPN server you choose. Everything below this section is Slowcast's own README, kept as it is.
+Status: in progress, not ready for everyday use. The tunnel works in CI against a real WireGuard server and on the Android emulator, but nothing has run on a real Light Phone III yet. Install steps come once there's a build worth installing.
 
-Why: certain podcasts have different ads depending on location. With Tunnelcasts you choose where those episodes come from. Everything else, including Pocket Casts sync, other shows and the rest of the phone, stays on your normal connection.
+Tunnelcasts is [Slowcast](https://github.com/jomurgel/light-pocketcasts), jomurgel's Pocket Casts tool for the Light Phone III, plus one thing: episodes from shows you pick download through a WireGuard tunnel to a VPN server you choose. Some podcasts change their ads by location, so this lets you pick where those episodes come from. Everything else stays on your normal connection.
 
-It works with any VPN provider that gives you a standard WireGuard `.conf` file. The tunnel is written in Kotlin inside `tool/`, using only libraries Light's SDK allows, so it builds under the same rules as any other Light tool. It installs as its own tool (`com.davidleemartins.tunnelcasts`), next to Slowcast rather than replacing it.
+- **Setup:** load a standard WireGuard `.conf` through Tool Manager, then switch "Download through tunnel" on for a show.
+- **Fails closed:** if the tunnel can't be used, the download fails and says why. It never falls back to your normal connection, and those shows don't stream.
+- **Ad check:** after each tunnel download it compares the file's length with the length the host lists, through the tunnel, and marks the episode "has ads", "ad-free" or "not checked".
+- **Light SDK rules:** the tunnel is plain Kotlin in `tool/`, using only libraries the SDK allows. It installs as its own tool (`com.davidleemartins.tunnelcasts`) next to Slowcast.
 
-How it works: load your `.conf` once through Tool Manager, then open a show and switch "Download through tunnel" on. That show's downloads go through the tunnel and nowhere else. If the tunnel can't be used, the download fails and the episode says why; it never falls back to your normal connection. Those shows don't stream either: an episode plays once it's downloaded.
+The config holds your VPN account's private key. Read [SECURITY.md](../SECURITY.md) before you load one, and never post a config, key or log with one in it anywhere public.
 
-After a tunnel download, Tunnelcasts makes a rough check for added ads. For episodes from a podcast host it knows how to ask, it compares the downloaded file's length with the length the host lists for the episode. A file more than 5 seconds longer usually means ads were added, so the episode is marked "has ads" and you can download it again. Otherwise it's marked "ad-free". Episodes from other hosts are marked "not checked". The length lookup goes through the tunnel too, right after the download, so the host sees the same address for both.
+Upstream changes come in as pull requests and get read before they merge. Our code lives in its own files, and every call into it from Slowcast's files is marked `Tunnelcasts`, so `grep -rn Tunnelcasts tool/src/main` shows each spot a merge needs to check.
 
-Status: in progress, and not ready for everyday use yet. The tunnel and the per-show routing work in CI against a real WireGuard server, and loading, testing and removing the config works on the Android emulator in CI. Nothing has been tested on a real Light Phone III yet. I'll add install steps once there's a build worth installing.
-
-The WireGuard config holds the private key for your VPN account, so how it gets onto the phone and how it's stored matters. [SECURITY.md](../SECURITY.md) covers all of that, including what isn't protected. Please read it before you load a config.
-
-Upstream Slowcast changes come in as pull requests in this repo and are read before they merge. To keep those merges simple, the Tunnelcasts code lives in its own files (`tunnel/`, `TunnelcastsGraph.kt`, `TunnelcastsJobs.kt`, `TunnelcastsToolManager.kt`, `data/TunnelShows.kt`, `ui/TunnelScreen.kt`, `ui/TunnelcastsControls.kt`, `playback/TunnelcastsPlayback.kt`), and Slowcast's own files only call into it. Each of those calls is marked with a `Tunnelcasts` comment, so `grep -rn Tunnelcasts tool/src/main` lists every place a merge needs a look. The other changes to Slowcast's files are the tool's id and name, the two libraries in `tool/build.gradle.kts`, and a fix to cancelling downloads in `DownloadManager.kt`.
-
-Never post a config, a key or a log that contains one anywhere public.
-
-A note on AI: the Tunnelcasts parts of this repo (the WireGuard tunnel, the Tunnel screen, the CI and these docs) were written by Claude, Anthropic's AI model, through Claude Code. I wrote the spec, made the decisions and set the rules it had to follow, and every change has to pass the tests in CI before it merges. Slowcast itself is jomurgel's work. If you'd rather not run AI-written code, it's better to know that up front.
+A note on AI: the Tunnelcasts parts were written by Claude (Anthropic) through Claude Code, to my spec and rules, and every change has to pass CI before it merges. Slowcast itself is jomurgel's work.
 
 ---
 
