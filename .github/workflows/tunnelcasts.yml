@@ -5,6 +5,8 @@ name: Tunnelcasts
 # tunnel tests (the four-minute rekey run and the lossy download) only run by
 # hand with "long" ticked.
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -15,7 +17,7 @@ on:
         options: [all, tool, wireguard, emulator]
         default: all
       long:
-        description: Also run the long tunnel tests (about 10 extra minutes)
+        description: Also run the long tunnel tests (about 10 extra minutes; they always run on pushes and PRs)
         type: boolean
         default: false
 
@@ -103,7 +105,7 @@ jobs:
       # Longer than REJECT_AFTER_TIME (180 s), so the session has to rekey
       # without losing traffic, the way a long episode download would.
       - name: Four-minute run that has to rekey
-        if: inputs.long
+        if: github.event_name != 'workflow_dispatch' || inputs.long
         run: ci/wg-harness/build/install/wg-harness/bin/wg-harness ping --conf "$WORK/client.conf" --target 10.77.0.1 --seconds 250
 
       # DNS and a web server on the far side of the tunnel. The HTTPS
@@ -165,7 +167,7 @@ jobs:
 
       # Loss, delay and reordering on the peer's side, from the kernel's netem.
       - name: 50 MiB download over a lossy link
-        if: inputs.long
+        if: github.event_name != 'workflow_dispatch' || inputs.long
         run: |
           sudo modprobe sch_netem || true
           sudo tc qdisc add dev wgpeer0 root netem delay 40ms 15ms loss 2% reorder 5%

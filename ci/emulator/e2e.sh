@@ -56,6 +56,18 @@ for round in 1 2 3; do
   adb root; sleep 3; adb wait-for-device
 done
 adb push "$EMU_APK" /system/priv-app/LightOSEmulator/LightOSEmulator.apk
+# A priv-app has to have its privileged permissions allowlisted, or system_server
+# refuses to start. These are the two the emulator app and Light's server library ask for.
+cat > "$OUT/privapp-permissions-lightos-emulator.xml" <<'XML'
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="com.thelightphone.sdk.emulator">
+        <permission name="android.permission.MEDIA_CONTENT_CONTROL"/>
+        <permission name="android.permission.DELETE_PACKAGES"/>
+    </privapp-permissions>
+</permissions>
+XML
+adb push "$OUT/privapp-permissions-lightos-emulator.xml" /system/etc/permissions/privapp-permissions-lightos-emulator.xml
 adb reboot; wait_boot
 adb root; sleep 3; adb wait-for-device
 adb shell pm path com.thelightphone.sdk.emulator
