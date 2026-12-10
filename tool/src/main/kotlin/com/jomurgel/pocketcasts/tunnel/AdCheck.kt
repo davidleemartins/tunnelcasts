@@ -1,17 +1,12 @@
 package com.jomurgel.pocketcasts.tunnel
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 import java.net.URI
-import java.util.concurrent.TimeUnit
 
 /** What the ad check found for one download. */
 enum class AdResult { HAS_ADS, AD_FREE, NOT_CHECKED }
@@ -45,8 +40,9 @@ data class AdCheckRecord(
  * episode. Ads stitched into the file make it longer than the episode itself, so a file more
  * than [MARGIN_MS] longer is marked as having ads.
  *
- * Asking Spreaker for the length doesn't go through the tunnel. It's a plain HTTPS request with
- * normal certificate checks, and it sends nothing but the episode's number.
+ * Asking Spreaker for the length goes through the tunnel too, in a session of its own after the
+ * download's, so Spreaker sees the VPN server's address, not yours. It's HTTPS with normal
+ * certificate checks, and it sends nothing but the episode's number.
  */
 class AdCheck(
     /** The length Spreaker lists for an episode, in milliseconds, or null if it has none. */
@@ -124,25 +120,28 @@ class AdCheck(
             return (episode["duration"] as? JsonPrimitive)?.longOrNull?.takeIf { it > 0 }
         }
 
-        /** Spreaker's episode API, asked directly (not through the tunnel). */
-        fun spreakerListedDuration(userAgent: String?): suspend (String) -> Long? {
-            val client = OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .callTimeout(30, TimeUnit.SECONDS)
-                .build()
-            return { id ->
-                require(id.all(Char::isDigit))
-                withContext(Dispatchers.IO) {
-                    val request = Request.Builder()
-                        .url(URI("https", "api.spreaker.com", "/v2/episodes/$id", null).toString())
-                        .apply { userAgent?.let { header("User-Agent", it) } }
-                        .build()
-                    client.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-                        parseListedDuration(response.body.string())
-                    }
-                }
+        /** The address of Spreaker's answer for episode [id]. Digits only. */
+        fun spreakerEpisodeUrl(id: String): String {
+            require(id.isNotEmpty() && id.all { it in '0'..'9' })
+            return URI("https", "api.spreaker.com", "/v2/episodes/$id", null).toString()
+        }
+
+        /**
+         * Spreaker's episode API, asked through the tunnel with a config from [loadConfig]. With
+         * no config, or if the tunnel doesn't connect, the lookup fails and the episode is marked
+         * "not checked". It's never asked any other way.
+         */
+        fun spreakerListedDurationThroughTunnel(
+            userAgent: String?,
+            loadConfig: suspend () -> WgConfig?,
+            get: suspend (WgConfig, String, String?) -> String = { config, url, agent -> Tunnel.get(config, url, agent) },
+        ): suspend (String) -> Long? = { id ->
+            val url = spreakerEpisodeUrl(id)
+            val config = loadConfig() ?: throw java.io.IOException("no tunnel config")
+            try {
+                parseListedDuration(get(config, url, userAgent))
+            } finally {
+                config.wipe()
             }
         }
     }
