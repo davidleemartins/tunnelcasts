@@ -3,6 +3,8 @@ package com.jomurgel.pocketcasts
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.TunnelShows
+import com.jomurgel.pocketcasts.tunnel.AdCheckRecord
+import com.jomurgel.pocketcasts.tunnel.AdResult
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -63,5 +65,16 @@ class TunnelShowsTest {
         assertNull(shows.failure("e2").first())
         shows.setFailure("e1", null)
         assertNull(shows.failure("e1").first())
+    }
+
+    @Test
+    fun `ad check outcomes are kept per episode and cleared`() = withShows { shows, _ ->
+        assertNull(shows.adCheck("e1").first())
+        val record = AdCheckRecord(AdResult.HAS_ADS, 2_300_000, 2_240_180)
+        shows.setAdCheck("e1", record)
+        assertEquals(record, shows.adCheck("e1").first())
+        assertNull(shows.adCheck("e2").first())
+        shows.setAdCheck("e1", null)
+        assertNull(shows.adCheck("e1").first())
     }
 }

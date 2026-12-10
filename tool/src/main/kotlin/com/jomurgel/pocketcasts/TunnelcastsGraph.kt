@@ -1,14 +1,20 @@
 package com.jomurgel.pocketcasts
 
+import android.media.MediaMetadataRetriever
+import android.util.Log
 import com.jomurgel.pocketcasts.data.TunnelShows
 import com.jomurgel.pocketcasts.data.buildTunnelConfigStore
+import com.jomurgel.pocketcasts.tunnel.AdCheck
 import com.jomurgel.pocketcasts.tunnel.ImportResult
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.jomurgel.pocketcasts.tunnel.TunnelDownloader
 import com.thelightphone.sdk.SealedLightContext
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Everything Tunnelcasts adds, wired up in one place. Slowcast's own files only call in here
@@ -29,7 +35,14 @@ object TunnelcastsGraph {
         }
     }
 
-    fun tunnelShows(context: SealedLightContext) = TunnelShows(context.dataStore)
+    @Volatile
+    private var shows: TunnelShows? = null
+
+    fun tunnelShows(context: SealedLightContext): TunnelShows =
+        shows ?: TunnelShows(context.dataStore).also { shows = it }
+
+    /** The shows store once any screen has set it up, for places that have no context of their own. */
+    fun tunnelShowsIfRunning(): TunnelShows? = shows
 
     /**
      * Downloads for shows set to "Download through tunnel". The download manager asks it first
@@ -43,8 +56,27 @@ object TunnelcastsGraph {
             loadConfig = { store.load() },
             recordFailure = shows::setFailure,
             userAgent = USER_AGENT,
+            adCheck = AdCheck(
+                listedDurationMs = AdCheck.spreakerListedDuration(USER_AGENT),
+                fileDurationMs = ::measuredDurationMs,
+                record = shows::setAdCheck,
+                log = { Log.i(LOG_TAG, it) },
+            ),
         )
     }
+
+    /** The downloaded file's own length, read from its headers by Android's media framework. */
+    private suspend fun measuredDurationMs(file: File): Long? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+        } finally {
+            retriever.release()
+        }
+    }
+
+    private const val LOG_TAG = "Tunnelcasts"
 
     /**
      * Reads, stores and deletes an uploaded tunnel config if one is waiting. Called whenever

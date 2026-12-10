@@ -8,6 +8,8 @@ It works with any VPN provider that gives you a standard WireGuard `.conf` file.
 
 How it works: load your `.conf` once through Tool Manager, then open a show and switch "Download through tunnel" on. That show's downloads go through the tunnel and nowhere else. If the tunnel can't be used, the download fails and the episode says why; it never falls back to your normal connection. Those shows don't stream either: an episode plays once it's downloaded.
 
+After each tunnel download, Tunnelcasts checks for added ads, for episodes hosted on Spreaker. It compares the file's length with the length Spreaker lists for the episode. If the file is more than 5 seconds longer, the episode is marked "has ads" and you can download it again; otherwise it's marked "ad-free". That lookup goes over your normal connection, not the tunnel (SECURITY.md says what that means). Episodes from other hosts are marked "not checked".
+
 Status: in progress, and not ready for everyday use yet. The tunnel and the per-show routing work in CI against a real WireGuard server, and loading, testing and removing the config works on the Android emulator in CI. Nothing has been tested on a real Light Phone III yet. I'll add install steps once there's a build worth installing.
 
 The WireGuard config holds the private key for your VPN account, so how it gets onto the phone and how it's stored matters. [SECURITY.md](../SECURITY.md) covers all of that, including what isn't protected. Please read it before you load a config.

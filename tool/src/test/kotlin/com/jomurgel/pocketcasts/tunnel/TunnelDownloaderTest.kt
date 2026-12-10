@@ -46,20 +46,115 @@ class TunnelDownloaderTest {
     private fun downloader(
         tunneled: suspend (String) -> Boolean = { it == "tunnel-show" },
         load: suspend () -> WgConfig? = { config() },
-        fetch: suspend (WgConfig, String, File, String?, (Long, Long?) -> Unit) -> Long = { _, url, file, _, progress ->
+        fetch: suspend (WgConfig, String, File, String?, (List<String>) -> Unit, (Long, Long?) -> Unit) -> Long = { _, url, file, _, addresses, progress ->
             fetched += url
+            addresses(listOf("https://cdn.example/final/$url", url))
             file.writeBytes(ByteArray(100))
             progress(50, 100)
             progress(100, 100)
             100
         },
+        adCheck: AdCheck? = null,
     ) = TunnelDownloader(
         isTunneled = tunneled,
         loadConfig = load,
         recordFailure = { uuid, message -> failures[uuid] = message },
         userAgent = "Test/1.0",
+        adCheck = adCheck,
         fetch = fetch,
     )
+
+    // A stand-in ad check that remembers what it was given, with made-up lengths.
+    private val checked = mutableListOf<Pair<String, List<String>>>()
+    private val adRecords = mutableListOf<Pair<String, AdCheckRecord?>>()
+    private fun adCheck(record: suspend (String, AdCheckRecord?) -> Unit = { uuid, r -> adRecords += uuid to r }) = AdCheck(
+        listedDurationMs = { 60_000 },
+        fileDurationMs = { 61_000 },
+        record = record,
+    )
+
+    @Test
+    fun afterATunnelDownloadTheAdCheckGetsTheAddressesFinalFirst() = runBlocking {
+        val url = "https://api.spreaker.com/v2/episodes/42/download.mp3"
+        val check = adCheck()
+        val downloader = downloader(adCheck = check)
+        downloader.downloadIfTunneled("e1", "tunnel-show", url, out)
+        // The download itself cleared any old outcome first.
+        assertEquals(listOf<Pair<String, AdCheckRecord?>>("e1" to null), adRecords)
+
+        downloader.afterDownload("e1", out)
+        assertEquals("e1" to AdCheckRecord(AdResult.AD_FREE, 61_000, 60_000), adRecords.last())
+
+        // Only once: a second call has nothing left to check.
+        downloader.afterDownload("e1", out)
+        assertEquals(2, adRecords.size)
+    }
+
+    @Test
+    fun theAdCheckFindsTheEpisodeAnywhereInTheRedirectChain() = runBlocking {
+        val asked = mutableListOf<String>()
+        val outcome = mutableListOf<AdCheckRecord?>()
+        val downloader = downloader(
+            adCheck = AdCheck(
+                listedDurationMs = { asked += it; 60_000 },
+                fileDurationMs = { 70_000 },
+                record = { _, r -> outcome += r },
+            ),
+            fetch = { _, url, file, _, addresses, _ ->
+                // Final address (a CDN) first, then the redirects before it, then the feed's own.
+                addresses(listOf("https://cdn.example/final.mp3", "https://api.spreaker.com/v2/episodes/42/download.mp3", url))
+                file.writeBytes(ByteArray(10))
+                10
+            },
+        )
+        downloader.downloadIfTunneled("e1", "tunnel-show", "https://feeds.example/e1", out)
+        downloader.afterDownload("e1", out)
+
+        assertEquals(listOf("42"), asked)
+        assertEquals(AdCheckRecord(AdResult.HAS_ADS, 70_000, 60_000), outcome.last())
+    }
+
+    @Test
+    fun aShowOutsideTheTunnelIsNeverAdChecked() = runBlocking {
+        val downloader = downloader(adCheck = adCheck())
+        assertFalse(downloader.downloadIfTunneled("e1", "other-show", "https://api.spreaker.com/v2/episodes/42/download.mp3", out))
+        downloader.afterDownload("e1", out)
+        // Any new download clears an old outcome, since the file it described is being replaced.
+        assertEquals(listOf<Pair<String, AdCheckRecord?>>("e1" to null), adRecords)
+    }
+
+    @Test
+    fun aFailedDownloadIsNeverAdChecked() = runBlocking {
+        val downloader = downloader(
+            adCheck = adCheck(),
+            fetch = { _, url, _, _, addresses, _ ->
+                addresses(listOf(url))
+                throw TunnelHttpException(500)
+            },
+        )
+        assertFailsWith<TunnelDownloadException> {
+            downloader.downloadIfTunneled("e1", "tunnel-show", "https://api.spreaker.com/v2/episodes/42/download.mp3", out)
+        }
+        downloader.afterDownload("e1", out)
+        assertEquals(listOf<Pair<String, AdCheckRecord?>>("e1" to null), adRecords)
+    }
+
+    @Test
+    fun aBrokenAdCheckNeverFailsTheDownload() = runBlocking {
+        var calls = 0
+        val downloader = downloader(adCheck = adCheck(record = { _, _ -> calls++; throw IOException("disk") }))
+        assertTrue(downloader.downloadIfTunneled("e1", "tunnel-show", "https://api.spreaker.com/v2/episodes/42/download.mp3", out))
+        downloader.afterDownload("e1", out)
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun withoutAnAdCheckNothingHappens() = runBlocking {
+        val downloader = downloader()
+        downloader.downloadIfTunneled("e1", "tunnel-show", "https://api.spreaker.com/v2/episodes/42/download.mp3", out)
+        downloader.afterDownload("e1", out)
+        assertEquals(1, fetched.size)
+    }
 
     @Test
     fun aShowWithTheSettingOffIsLeftAlone() = runBlocking {
@@ -121,7 +216,7 @@ class TunnelDownloaderTest {
         val e = assertFailsWith<TunnelDownloadException> {
             downloader(
                 load = { config().also { config = it } },
-                fetch = { _, _, _, _, _ -> throw TunnelUnavailableException(SocketTimeoutException("x")) },
+                fetch = { _, _, _, _, _, _ -> throw TunnelUnavailableException(SocketTimeoutException("x")) },
             ).downloadIfTunneled("e1", "tunnel-show", "https://cdn.example/e1.mp3", out)
         }
         assertEquals(
@@ -135,7 +230,7 @@ class TunnelDownloaderTest {
     @Test
     fun anHttpErrorThroughTheTunnelNamesTheCode() = runBlocking {
         val e = assertFailsWith<TunnelDownloadException> {
-            downloader(fetch = { _, _, _, _, _ -> throw TunnelHttpException(404) })
+            downloader(fetch = { _, _, _, _, _, _ -> throw TunnelHttpException(404) })
                 .downloadIfTunneled("e1", "tunnel-show", "https://cdn.example/e1.mp3", out)
         }
         assertEquals("Tunnel download failed: the episode's server answered HTTP 404. Nothing was downloaded directly.", e.message)

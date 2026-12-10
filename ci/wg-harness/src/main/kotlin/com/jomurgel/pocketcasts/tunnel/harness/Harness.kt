@@ -130,8 +130,9 @@ private fun fetch(opts: Map<String, String>): Int {
     val out = File(opts.getValue("out"))
     val started = System.nanoTime()
     var lastReport = 0L
+    var chain = emptyList<String>()
     val bytes = runBlocking {
-        Tunnel.fetch(config, opts.getValue("url"), out, logLine) { done, total ->
+        Tunnel.fetch(config, opts.getValue("url"), out, logLine, onAddresses = { chain = it }) { done, total ->
             if (done - lastReport >= 10L * 1024 * 1024) {
                 lastReport = done
                 println("  ${done / (1024 * 1024)} MiB of ${total?.let { it / (1024 * 1024) } ?: "?"} MiB")
@@ -141,6 +142,8 @@ private fun fetch(opts: Map<String, String>): Int {
     val seconds = (System.nanoTime() - started) / 1e9
     val mbps = bytes * 8 / seconds / 1e6
     val hash = sha256(out)
+    // The redirect chain the ad check reads, final address first. Test addresses only.
+    println("ADDRESSES ${chain.joinToString(" <- ")}")
     println("RESULT bytes=$bytes seconds=${"%.2f".format(seconds)} throughput_mbit_s=${"%.1f".format(mbps)} sha256=$hash")
     val expected = opts["sha256"]
     if (expected != null && !expected.equals(hash, ignoreCase = true)) {
