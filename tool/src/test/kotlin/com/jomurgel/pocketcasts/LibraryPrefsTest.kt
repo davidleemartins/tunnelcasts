@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class LibraryPrefsTest {
 
@@ -66,14 +67,15 @@ class LibraryPrefsTest {
     }
 
     @Test
-    fun `badge mode defaults to off and cycles unfinished, latest, off`() = withPrefs { prefs, store ->
+    fun `badge mode defaults to off, keeps a pick, and off clears the key`() = withPrefs { prefs, store ->
         assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.UNFINISHED)
         assertEquals(BadgeMode.UNFINISHED, prefs.badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.LATEST)
         assertEquals(BadgeMode.LATEST, LibraryPrefs(store).badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.OFF)
         assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
+        assertTrue(store.data.first().asMap().isEmpty())
     }
 
     @Test

@@ -212,7 +212,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<HomeViewM
         IndexRow("Downloads", downloads) {
             navigateTo(screenFactory = { EpisodeCollectionScreen(it, EpisodeCollection.DOWNLOADS) })
         }
-        IndexRow("Up Next", upNext, Modifier.padding(top = 40.lp3Dp())) { navigateTo(screenFactory = { UpNextScreen(it) }) }
+        IndexRow("Up Next", upNext) { navigateTo(screenFactory = { UpNextScreen(it) }) }
 
         val status = when (val state = refreshState) {
             is RefreshState.Failed -> state.message

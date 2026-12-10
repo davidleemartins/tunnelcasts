@@ -8,7 +8,8 @@ A redesign. Every screen is rebuilt from new comps, so it reads less like a list
 
 - Home is an index now: Podcasts, In progress, Starred, Downloads and Up Next, each with its count. A mini-player sits along the bottom of most screens, so you can pause without opening the player.
 - Each show has its own screen and its own settings: which episodes to show, the order, archived episodes, mark all played, and unsubscribe (two taps for those last two)
-- Episodes get a proper screen with PLAY, UP NEXT, PLAYED and STAR, and the show notes as plain text. Notes are saved once they've loaded, so they open offline.
+- Episodes get a proper screen with PLAY, UP NEXT, PLAYED and STAR, and the show notes with their bold, italics, headings and lists kept. Notes are saved once they've loaded, so they open offline.
+- Badges moved from Settings into the Podcasts sort and view menu, next to the list and grid choices
 - Up Next has its own screen. Move an episode up, down or to the top, or take it out, and the new order syncs.
 - The player has a seek bar you can drag, and the sleep timer is a list you pick from instead of a button you tap through
 - Settings are grouped, with a default playback speed for new episodes. Clearing downloads and signing out take a second tap.

@@ -172,7 +172,7 @@ class ShowSettingsScreen(
 
                 SectionLabel("EPISODES")
                 SettingsRow("Show", viewModel::cycleFilter, end = RowEnd.Value(view.filter.label))
-                SettingsRow("Sort", viewModel::cycleSort, end = RowEnd.Value(view.sort.label))
+                SettingsRow("Sort", viewModel::cycleSort, end = RowEnd.Value(view.sort.shortLabel))
                 SettingsRow("Show archived", viewModel::toggleArchived, end = RowEnd.Toggle(view.showArchived))
                 SettingsRow(
                     label = when {
@@ -203,7 +203,6 @@ class ShowSettingsScreen(
                         else -> "Unsubscribe"
                     },
                     onClick = viewModel::tapUnsubscribe,
-                    modifier = Modifier.padding(top = 32.lp3Dp()),
                     enabled = unsubscribe != UnsubscribeState.RUNNING && unsubscribe != UnsubscribeState.DONE,
                 )
                 if (unsubscribe == UnsubscribeState.FAILED) {

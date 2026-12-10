@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -123,7 +124,7 @@ class SignInScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<SignInV
                 }
                 SlowText(
                     text = "A quiet podcast tool. Sign in with your Pocket Casts account.",
-                    style = SlowStyle.TITLE,
+                    style = SlowStyle.INTRO,
                     secondary = true,
                     modifier = Modifier.padding(top = 24.lp3Dp(), bottom = 40.lp3Dp()),
                 )
@@ -150,11 +151,7 @@ class SignInScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<SignInV
                             resultCallback = { value -> viewModel.setPassword(value) },
                         )
                     },
-                    trailing = if (state.password.isEmpty()) {
-                        null
-                    } else {
-                        Pair(if (state.passwordShown) "HIDE" else "SHOW", viewModel::togglePasswordShown)
-                    },
+                    trailing = Pair(if (state.passwordShown) "HIDE" else "SHOW", viewModel::togglePasswordShown),
                 )
 
                 state.error?.let { message ->
@@ -192,12 +189,12 @@ private fun Field(
             Modifier
                 .weight(1f)
                 .lightClickable(onClickLabel = "Edit $label", onClick = onClick)
-                .padding(vertical = 12.lp3Dp()),
+                .padding(top = 12.lp3Dp()),
         ) {
             SlowText(label, SlowStyle.META, secondary = true, maxLines = 1)
             SlowText(
                 text = value.ifEmpty { placeholder },
-                style = SlowStyle.MENU,
+                style = SlowStyle.INPUT,
                 secondary = value.isEmpty(),
                 maxLines = 1,
                 modifier = Modifier.padding(bottom = 12.lp3Dp()),
@@ -207,13 +204,14 @@ private fun Field(
             Box(
                 modifier = Modifier
                     .lightClickable(role = Role.Button, onClick = onTap)
-                    .padding(start = 24.lp3Dp(), bottom = 24.lp3Dp(), top = 24.lp3Dp()),
+                    .padding(start = 24.lp3Dp(), bottom = 12.lp3Dp(), top = 24.lp3Dp()),
             ) {
                 SlowText(word, SlowStyle.ACTION, maxLines = 1)
             }
         }
     }
     Box(Modifier.fillMaxWidth().height(6.lp3Dp()).background(LightThemeTokens.colors.content))
+    Spacer(Modifier.height(12.lp3Dp()))
 }
 
 @Composable

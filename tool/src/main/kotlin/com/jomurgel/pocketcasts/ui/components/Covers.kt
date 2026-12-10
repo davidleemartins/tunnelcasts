@@ -3,9 +3,10 @@ package com.jomurgel.pocketcasts.ui.components
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,13 +22,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -64,6 +70,8 @@ private object CoverCache {
     }
 }
 
+private const val FADE_MS = 150
+
 // Two at a time: decoding is quick, and more would only compete with scrolling.
 @OptIn(ExperimentalCoroutinesApi::class)
 private val decoding = Dispatchers.IO.limitedParallelism(2)
@@ -74,9 +82,11 @@ private fun decodeCover(path: String): ImageBitmap? {
 }
 
 /**
- * A show's cover, or its placeholder until there is one: while it loads,
- * when the show has none, or when covers can't be fetched right now. A tile
- * is never blank and nothing shifts when the cover arrives.
+ * A show's cover. While a saved cover loads the tile is empty, just its
+ * ring, and the cover fades in over it; one already in memory shows at once.
+ * The patterned placeholder is only for a show with no cover on the phone
+ * (it has none, or it hasn't been fetched yet), so loading never flashes
+ * the pattern before the art. Nothing shifts when the cover arrives.
  */
 @Composable
 fun CoverImage(
@@ -89,21 +99,37 @@ fun CoverImage(
     val versions by artwork.versions.collectAsState()
     val key = "$podcastUuid-${size.px}-${versions[podcastUuid] ?: 0}"
     var bitmap by remember(key) { mutableStateOf(CoverCache.get(key)) }
+    var noCover by remember(key) { mutableStateOf(false) }
+    val shownAlpha = remember(key) { Animatable(if (bitmap != null) 1f else 0f) }
     LaunchedEffect(key) {
         if (bitmap != null) return@LaunchedEffect
-        val path = artwork.path(podcastUuid, size)
+        val path = withContext(decoding) { artwork.path(podcastUuid, size) }
         if (path == null) {
+            noCover = true
             artwork.request(podcastUuid)
             return@LaunchedEffect
         }
-        bitmap = withContext(decoding) { decodeCover(path) }?.also { CoverCache.put(key, it) }
+        val decoded = withContext(decoding) { decodeCover(path) }
+        if (decoded == null) {
+            noCover = true
+            return@LaunchedEffect
+        }
+        CoverCache.put(key, decoded)
+        bitmap = decoded
+        shownAlpha.animateTo(1f, tween(FADE_MS))
     }
-    Box(modifier.border(3.lp3Dp(), LightThemeTokens.colors.contentSecondary)) {
+    val ring = LightThemeTokens.colors.contentSecondary
+    val ringWidth = 3.lp3Dp()
+    Box(modifier.drawWithContent { drawContent(); drawRing(ring, ringWidth.toPx()) }) {
         val shown = bitmap
-        if (shown != null) {
-            Image(shown, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            PlaceholderCover(title, Modifier.fillMaxSize())
+        when {
+            shown != null -> Image(
+                shown,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize().graphicsLayer { alpha = shownAlpha.value },
+                contentScale = ContentScale.Crop,
+            )
+            noCover -> PlaceholderCover(title, Modifier.fillMaxSize())
         }
     }
 }
@@ -196,4 +222,14 @@ private fun Modifier.patterned(pattern: CoverPattern, cell: Dp, line: Dp, period
     onDrawBehind {
         clipRect { drawPath(path, Color.White) }
     }
+}
+
+/** A ring around the cover, outside it, so it takes from the gutter rather than the art. */
+private fun DrawScope.drawRing(color: Color, width: Float) {
+    drawRect(
+        color = color,
+        topLeft = Offset(-width / 2, -width / 2),
+        size = Size(size.width + width, size.height + width),
+        style = Stroke(width),
+    )
 }

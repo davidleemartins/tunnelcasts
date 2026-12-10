@@ -47,8 +47,9 @@ fun TopBar(
     left: BarAction?,
     right: BarAction?,
     modifier: Modifier = Modifier,
+    wideSides: Boolean = false,
 ) {
-    val sideWidth = if (left is BarAction.Text || right is BarAction.Text) 200 else 120
+    val sideWidth = if (wideSides || left is BarAction.Text || right is BarAction.Text) 200 else 120
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -105,6 +106,6 @@ private fun CountBadge(count: String) {
             .background(colors.content, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        SlowText(count, SlowStyle.BADGE, color = colors.background, maxLines = 1)
+        SlowText(count, SlowStyle.BADGE_SMALL, color = colors.background, maxLines = 1)
     }
 }

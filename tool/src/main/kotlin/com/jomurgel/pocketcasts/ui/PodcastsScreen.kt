@@ -126,6 +126,14 @@ class PodcastsViewModel(
         panel.close()
         viewModelScope.launch { libraryPrefs.setPodcastsView(view) }
     }
+
+    val badgeMode: StateFlow<BadgeMode> = libraryPrefs.badgeMode
+        .stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
+
+    fun pickBadge(mode: BadgeMode) {
+        panel.close()
+        viewModelScope.launch { libraryPrefs.setBadgeMode(mode) }
+    }
 }
 
 class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PodcastsViewModel>(sealedActivity) {
@@ -147,6 +155,7 @@ class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Podca
         val panel by viewModel.panel.open.collectAsState()
         val showArtwork by viewModel.showArtwork.collectAsState()
         val view by viewModel.view.collectAsState()
+        val badgeMode by viewModel.badgeMode.collectAsState()
 
         // The list keeps its first visible row anchored when the order changes,
         // so a new order would open somewhere in the middle. Jump to the top
@@ -168,7 +177,7 @@ class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Podca
                 )
             },
             overlay = {
-                if (panel == PodcastsPanel.SORT_AND_VIEW) SortAndViewPanel(order.sort, view, showArtwork)
+                if (panel == PodcastsPanel.SORT_AND_VIEW) SortAndViewPanel(order.sort, view, badgeMode, showArtwork)
             },
         ) {
             SlowText(
@@ -237,18 +246,22 @@ class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Podca
     }
 
     @Composable
-    private fun SortAndViewPanel(current: PodcastSort, view: PodcastsView, showArtwork: Boolean) {
+    private fun SortAndViewPanel(current: PodcastSort, view: PodcastsView, badge: BadgeMode, showArtwork: Boolean) {
         FullScreenPanel(title = "Sort and view", onClose = { viewModel.panel.close() }) {
-            SectionLabel("SORT BY")
+            SectionLabel("SORT BY", topPx = 24)
             PodcastSort.entries.forEach { sort ->
                 ChoiceRow(label = sort.label, selected = sort == current, onClick = { viewModel.pickSort(sort) })
             }
             // The grids need covers, so the choice only shows with them on.
             if (showArtwork) {
-                SectionLabel("VIEW")
+                SectionLabel("VIEW", topPx = 24)
                 PodcastsView.entries.forEach { option ->
                     ChoiceRow(label = option.label, selected = option == view, onClick = { viewModel.pickView(option) })
                 }
+            }
+            SectionLabel("BADGE", topPx = 24)
+            BadgeMode.entries.forEach { mode ->
+                ChoiceRow(label = mode.label, selected = mode == badge, onClick = { viewModel.pickBadge(mode) })
             }
         }
     }
@@ -269,8 +282,8 @@ private fun PodcastRow(podcast: PodcastEntity, badge: PodcastBadge?, onClick: ()
         Column(Modifier.weight(1f)) {
             SlowText(podcast.title, SlowStyle.TITLE, maxLines = 2)
             SlowText(
-                text = podcast.author.ifBlank { "${podcast.episodeCount} episodes" },
-                style = SlowStyle.META,
+                text = showByline(podcast.author, podcast.title) ?: "${podcast.episodeCount} episodes",
+                style = SlowStyle.BYLINE,
                 secondary = true,
                 maxLines = 1,
             )

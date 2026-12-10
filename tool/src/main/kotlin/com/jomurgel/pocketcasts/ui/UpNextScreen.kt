@@ -213,7 +213,10 @@ class UpNextScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<UpNextV
                 }
                 if (ui.upcoming.isNotEmpty()) {
                     item(key = "count") {
-                        Row(Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 24.lp3Dp(), bottom = 8.lp3Dp())) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 24.lp3Dp(), bottom = 8.lp3Dp()),
+                            horizontalArrangement = Arrangement.spacedBy(24.lp3Dp()),
+                        ) {
                             SlowText("UP NEXT · ${ui.upcoming.size}", SlowStyle.LABEL, secondary = true, maxLines = 1, modifier = Modifier.weight(1f))
                             SlowText(ui.timeLeft, SlowStyle.LABEL, maxLines = 1)
                         }
@@ -291,10 +294,10 @@ class UpNextScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<UpNextV
                     horizontalArrangement = Arrangement.spacedBy(16.lp3Dp()),
                 ) {
                     val button = Modifier.weight(1f)
-                    ActionButton("UP", SlowIcons.MOVE_UP, { viewModel.moveUp(uuid) }, button, heightPx = 144, iconPx = 56, enabled = !first)
-                    ActionButton("DOWN", SlowIcons.MOVE_DOWN, { viewModel.moveDown(uuid) }, button, heightPx = 144, iconPx = 56, enabled = !last)
-                    ActionButton("TOP", SlowIcons.MOVE_TOP, { viewModel.moveToTop(uuid) }, button, heightPx = 144, iconPx = 56, enabled = !first)
-                    ActionButton("REMOVE", SlowIcons.CLOSE, { viewModel.remove(uuid) }, button, heightPx = 144, iconPx = 56)
+                    ActionButton("UP", SlowIcons.MOVE_UP, { viewModel.moveUp(uuid) }, button, heightPx = 144, iconPx = 56, gapPx = 6, enabled = !first)
+                    ActionButton("DOWN", SlowIcons.MOVE_DOWN, { viewModel.moveDown(uuid) }, button, heightPx = 144, iconPx = 56, gapPx = 6, enabled = !last)
+                    ActionButton("TOP", SlowIcons.MOVE_TOP, { viewModel.moveToTop(uuid) }, button, heightPx = 144, iconPx = 56, gapPx = 6, enabled = !first)
+                    ActionButton("REMOVE", SlowIcons.REMOVE, { viewModel.remove(uuid) }, button, heightPx = 144, iconPx = 56, gapPx = 6)
                 }
             }
         }

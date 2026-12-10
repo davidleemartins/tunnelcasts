@@ -23,6 +23,7 @@ private fun circle(cx: Float, cy: Float, r: Float) =
 /** The comps' icons, traced from their SVGs so the tool draws exactly what was designed. */
 enum class SlowIcons(internal vararg val parts: IconPart) {
     BACK(IconPart("M15 4l-8 8 8 8", 1.75f)),
+    REMOVE(IconPart("M6 6l12 12M18 6L6 18", 2f)),
     CLOSE(IconPart("M6 6l12 12M18 6L6 18", 1.75f)),
     CLOSE_DOWN(IconPart("M4 8l8 8 8-8", 1.75f)),
     SEARCH(IconPart(circle(10.5f, 10.5f, 6.5f), 1.75f), IconPart("M15.5 15.5L21 21", 1.75f)),
@@ -33,8 +34,9 @@ enum class SlowIcons(internal vararg val parts: IconPart) {
     ),
     MORE(IconPart(circle(5f, 12f, 1.6f)), IconPart(circle(12f, 12f, 1.6f)), IconPart(circle(19f, 12f, 1.6f))),
     PLAY(IconPart("M8 4.5l12 7.5-12 7.5z")),
+    PLAY_WIDE(IconPart("M7 4.5l13 7.5-13 7.5z")),
     PAUSE(IconPart("M6 4h4v16H6zM14 4h4v16h-4z")),
-    QUEUE(IconPart("M4 6h12M4 12h12M4 18h7", 1.75f), IconPart("M15 15l5 3-5 3z")),
+    QUEUE(IconPart("M4 6h12M4 12h12M4 18h7", 1.75f), IconPart("M15 15l5 3-5 3z"), IconPart("M15 15l5 3-5 3z", 1.75f)),
     QUEUE_ADD(IconPart("M4 6h11M4 12h11M4 18h7M18 13v8M14 17h8", 2f)),
     PLAYED(IconPart(circle(12f, 12f, 9f), 2f), IconPart("M7.5 12l3 3 6-6", 2f)),
     STAR(IconPart("M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8 6.8 19.6l1-5.8L3.5 9.7l5.9-.8z", 2f)),

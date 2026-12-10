@@ -54,7 +54,7 @@ fun MiniPlayer(
                 verticalArrangement = Arrangement.Center,
             ) {
                 SlowText(title, SlowStyle.TITLE, maxLines = 1)
-                SlowText(subtitle, SlowStyle.META, secondary = true, maxLines = 1)
+                SlowText(subtitle, SlowStyle.CAPTION, secondary = true, maxLines = 1)
             }
             Box(
                 modifier = Modifier

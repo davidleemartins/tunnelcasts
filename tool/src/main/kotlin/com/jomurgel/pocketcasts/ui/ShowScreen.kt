@@ -1,8 +1,6 @@
 package com.jomurgel.pocketcasts.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.EpisodeFilter
@@ -27,11 +26,11 @@ import com.jomurgel.pocketcasts.data.EpisodeSort
 import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
+import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
-import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
-import com.jomurgel.pocketcasts.data.artwork.CoverSize
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.ui.components.BarAction
@@ -258,21 +257,25 @@ class ShowScreen(
             )
             return
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp()),
-            horizontalArrangement = Arrangement.spacedBy(40.lp3Dp()),
-            verticalAlignment = Alignment.Bottom,
+        // The space on top keeps the cover's ring, drawn outside it, clear of the list's edge.
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 80.lp3Dp()).padding(top = 24.lp3Dp()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (showArtwork) {
-                CoverImage(viewModel.artwork, podcast.uuid, podcast.title, CoverSize.SMALL, Modifier.size(240.lp3Dp()))
+                CoverImage(
+                    viewModel.artwork,
+                    podcast.uuid,
+                    podcast.title,
+                    CoverSize.SMALL,
+                    Modifier.padding(bottom = 32.lp3Dp()).size(240.lp3Dp()),
+                )
             }
-            Column(Modifier.weight(1f)) {
-                SlowText(podcast.title, SlowStyle.DISPLAY, maxLines = 2)
-                if (podcast.author.isNotBlank()) {
-                    SlowText(podcast.author, SlowStyle.META, secondary = true, maxLines = 1)
-                }
-                SlowText(ui.counts, SlowStyle.META, secondary = true, maxLines = 1)
+            SlowText(podcast.title, SlowStyle.SHOW_TITLE, maxLines = 2, align = TextAlign.Center)
+            showByline(podcast.author, podcast.title)?.let {
+                SlowText(it, SlowStyle.META, secondary = true, maxLines = 1, align = TextAlign.Center)
             }
+            SlowText(ui.counts, SlowStyle.META, secondary = true, maxLines = 1, align = TextAlign.Center)
         }
     }
 

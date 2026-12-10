@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.unit.dp
 import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.ui.LightThemeTokens
+import kotlin.math.roundToInt
 
 // The mark from the comps, as drawn there: a 802x508 box whose path sits
 // under two transforms, kept as groups so the numbers match the source.
@@ -68,7 +69,7 @@ fun SlowLogo(widthPx: Int, modifier: Modifier = Modifier) {
     Image(
         imageVector = logo,
         contentDescription = null,
-        modifier = modifier.width(widthPx.lp3Dp()).height((widthPx * 508 / 802).lp3Dp()),
+        modifier = modifier.width(widthPx.lp3Dp()).height((widthPx * 508f / 802f).roundToInt().lp3Dp()),
         colorFilter = ColorFilter.tint(LightThemeTokens.colors.content),
     )
 }

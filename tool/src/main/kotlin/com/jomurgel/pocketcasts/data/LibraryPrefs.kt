@@ -175,10 +175,9 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun cycleBadgeMode() {
+    suspend fun setBadgeMode(mode: BadgeMode) {
         dataStore.edit { prefs ->
-            val modes = BadgeMode.entries
-            prefs[KEY_PODCAST_BADGE] = modes[(modes.indexOf(prefs.badgeMode()) + 1) % modes.size].name
+            if (mode == BadgeMode.OFF) prefs.remove(KEY_PODCAST_BADGE) else prefs[KEY_PODCAST_BADGE] = mode.name
         }
     }
 

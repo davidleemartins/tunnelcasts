@@ -95,3 +95,12 @@ internal fun formatBytes(bytes: Long): String = when {
     bytes >= 1_000 -> "%.0f KB".format(bytes / 1_000.0)
     else -> "$bytes B"
 }
+
+/**
+ * A show's author, unless it only repeats the show's name, as plenty of
+ * feeds do. Compared on letters and digits, so "Don‘t" and "Don’t" match.
+ */
+fun showByline(author: String, title: String): String? {
+    fun key(text: String) = text.filter { it.isLetterOrDigit() }.lowercase()
+    return author.takeIf { it.isNotBlank() && key(it) != key(title) }
+}

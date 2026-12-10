@@ -18,11 +18,9 @@ import com.jomurgel.pocketcasts.TOOL_NAME
 import com.jomurgel.pocketcasts.TOOL_VERSION
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
-import com.jomurgel.pocketcasts.data.BadgeMode
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
-import com.jomurgel.pocketcasts.data.PodcastsView
 import com.jomurgel.pocketcasts.data.artwork.ArtworkRepository
 import com.jomurgel.pocketcasts.data.RefreshState
 import com.jomurgel.pocketcasts.data.StreamOnMetered
@@ -69,14 +67,12 @@ class SettingsViewModel(
     val downloadBytes = downloadManager.downloads
         .map { list -> list.sumOf { it.bytes } }
         .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
-    val badgeMode = libraryPrefs.badgeMode.stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
     val autoShowPlayer = libraryPrefs.autoShowPlayer.stateIn(viewModelScope, SharingStarted.Lazily, true)
     val defaultSpeed = libraryPrefs.defaultSpeed.stateIn(viewModelScope, SharingStarted.Lazily, 1.0f)
     val streamOnMetered = libraryPrefs.streamOnMetered
         .stateIn(viewModelScope, SharingStarted.Lazily, StreamOnMetered.ASK)
 
     val showArtwork = libraryPrefs.showArtwork.stateIn(viewModelScope, SharingStarted.Lazily, false)
-    val podcastsView = libraryPrefs.podcastsView.stateIn(viewModelScope, SharingStarted.Lazily, PodcastsView.LIST)
 
     /** Space the covers take, counted again whenever one changes. */
     val artworkBytes = artwork.changes
@@ -87,18 +83,8 @@ class SettingsViewModel(
         viewModelScope.launch { libraryPrefs.toggleShowArtwork() }
     }
 
-    fun cyclePodcastsView() {
-        val views = PodcastsView.entries
-        val next = views[(views.indexOf(podcastsView.value) + 1) % views.size]
-        viewModelScope.launch { libraryPrefs.setPodcastsView(next) }
-    }
-
     fun tapClearArtwork() = confirm.tap(Confirming.CLEAR_ARTWORK) {
         viewModelScope.launch { artwork.clearAll() }
-    }
-
-    fun cycleBadgeMode() {
-        viewModelScope.launch { libraryPrefs.cycleBadgeMode() }
     }
 
     fun toggleAutoShowPlayer() {
@@ -165,9 +151,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Setti
         val refreshState by viewModel.refreshState.collectAsState()
         val refreshedAt by viewModel.refreshedAt.collectAsState()
         val downloadBytes by viewModel.downloadBytes.collectAsState()
-        val badgeMode by viewModel.badgeMode.collectAsState()
         val showArtwork by viewModel.showArtwork.collectAsState()
-        val podcastsView by viewModel.podcastsView.collectAsState()
         val artworkBytes by viewModel.artworkBytes.collectAsState()
         val autoShowPlayer by viewModel.autoShowPlayer.collectAsState()
         val defaultSpeed by viewModel.defaultSpeed.collectAsState()
@@ -212,11 +196,6 @@ class SettingsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Setti
 
                 SectionLabel("LIBRARY")
                 SettingsRow("Show artwork", viewModel::toggleShowArtwork, end = RowEnd.Toggle(showArtwork))
-                // The grids need covers, so the choice only shows with them on.
-                if (showArtwork) {
-                    SettingsRow("Podcasts view", viewModel::cyclePodcastsView, end = RowEnd.Value(podcastsView.label.uppercase()))
-                }
-                SettingsRow("Badge", viewModel::cycleBadgeMode, end = RowEnd.Value(badgeMode.label))
 
                 SectionLabel("PLAYBACK")
                 SettingsRow("Default speed", viewModel::cycleDefaultSpeed, end = RowEnd.Value(formatSpeed(defaultSpeed)))

@@ -9,6 +9,7 @@ import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.ui.episodeHeaderMeta
 import com.jomurgel.pocketcasts.ui.episodeMetaLine
 import com.jomurgel.pocketcasts.ui.isNewEpisode
+import com.jomurgel.pocketcasts.ui.showByline
 import com.jomurgel.pocketcasts.ui.showCountsLine
 import com.jomurgel.pocketcasts.ui.showFilterLine
 import com.jomurgel.pocketcasts.ui.unfinishedEpisodes
@@ -91,5 +92,12 @@ class ShowScreenTest {
             episode("d", archived = true),
         )
         assertEquals(listOf("a", "b", "d"), unfinishedEpisodes(episodes).map { it.uuid })
+    }
+
+    @Test
+    fun `the byline drops an author that only repeats the show's name`() {
+        assertEquals(null, showByline("Girls Who Don’t DnD", "Girls Who Don‘t DnD"))
+        assertEquals(null, showByline("  ", "Humans"))
+        assertEquals("Hank Green", showByline("Hank Green", "Humans"))
     }
 }

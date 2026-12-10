@@ -16,12 +16,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.EpisodeStateRepository
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.NoteBlock
 import com.jomurgel.pocketcasts.data.ShowNotes
 import com.jomurgel.pocketcasts.data.ShowNotesRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
@@ -258,23 +266,23 @@ class EpisodeScreen(
 
     @Composable
     private fun Header(episode: EpisodeEntity, show: String, showArtwork: Boolean) {
-        Column(Modifier.fillMaxWidth().padding(start = 40.lp3Dp(), end = 80.lp3Dp())) {
-            Row(horizontalArrangement = Arrangement.spacedBy(32.lp3Dp())) {
-                if (showArtwork) {
-                    CoverImage(
-                        viewModel.artwork,
-                        episode.podcastUuid,
-                        show,
-                        CoverSize.SMALL,
-                        Modifier.padding(top = 12.lp3Dp()).size(200.lp3Dp()),
-                    )
-                }
-                Column(Modifier.weight(1f)) {
-                    SlowText(episodeHeaderMeta(episode), SlowStyle.META, secondary = true, maxLines = 1)
-                    SlowText(episode.title, SlowStyle.MENU, maxLines = 3)
-                    if (show.isNotBlank()) SlowText(show, SlowStyle.META, secondary = true, maxLines = 1)
-                }
+        // The space on top keeps the cover's ring, drawn outside it, clear of the scroll view's edge.
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 80.lp3Dp()).padding(top = 24.lp3Dp()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (showArtwork) {
+                CoverImage(
+                    viewModel.artwork,
+                    episode.podcastUuid,
+                    show,
+                    CoverSize.SMALL,
+                    Modifier.padding(bottom = 32.lp3Dp()).size(240.lp3Dp()),
+                )
             }
+            SlowText(episodeHeaderMeta(episode), SlowStyle.META, secondary = true, maxLines = 1, align = TextAlign.Center)
+            SlowText(episode.title, SlowStyle.MENU, maxLines = 3, align = TextAlign.Center)
+            if (show.isNotBlank()) SlowText(show, SlowStyle.META, secondary = true, maxLines = 1, align = TextAlign.Center)
             if (episode.playStatus == PlayStatus.IN_PROGRESS && episode.durationSec > 0) {
                 Row(
                     modifier = Modifier.padding(top = 20.lp3Dp()),
@@ -282,7 +290,7 @@ class EpisodeScreen(
                     horizontalArrangement = Arrangement.spacedBy(20.lp3Dp()),
                 ) {
                     ProgressLine(episode.positionSec.toFloat() / episode.durationSec, Modifier.width(280.lp3Dp()))
-                    SlowText("${formatDuration(timeLeftSec(episode))} left", SlowStyle.META, secondary = true, maxLines = 1)
+                    SlowText("${formatDuration(timeLeftSec(episode))} left", SlowStyle.CAPTION, secondary = true, maxLines = 1)
                 }
             }
         }
@@ -302,7 +310,7 @@ class EpisodeScreen(
                     episode.playStatus == PlayStatus.IN_PROGRESS -> "RESUME"
                     else -> "PLAY"
                 },
-                icon = if (playing) SlowIcons.PAUSE else SlowIcons.PLAY,
+                icon = if (playing) SlowIcons.PAUSE else SlowIcons.PLAY_WIDE,
                 onClick = { viewModel.play.play(episode, show, ::newPlayerHandle) },
                 modifier = button,
                 filled = true,
@@ -345,9 +353,30 @@ class EpisodeScreen(
                 ShowNotes.Loading -> NotesLine("Loading…", secondary = true)
                 ShowNotes.None -> NotesLine("No show notes for this episode.", secondary = true)
                 ShowNotes.Unavailable -> NotesLine("Show notes aren't available offline.", secondary = true)
-                is ShowNotes.Text -> notes.paragraphs.forEachIndexed { index, paragraph ->
-                    NotesLine(paragraph, top = if (index == 0) 24 else 32)
+                is ShowNotes.Text -> notes.blocks.forEachIndexed { index, block ->
+                    val follows = notes.blocks.getOrNull(index - 1)
+                    // List items sit close together; everything else gets a paragraph's gap.
+                    val top = when {
+                        index == 0 -> 24
+                        block.marker != null && follows?.marker != null -> 12
+                        else -> 32
+                    }
+                    NoteBlockView(block, top)
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun NoteBlockView(block: NoteBlock, top: Int) {
+        val text = block.annotated()
+        val marker = block.marker
+        if (marker == null) {
+            SlowText(text, SlowStyle.TITLE, modifier = Modifier.padding(top = top.lp3Dp()))
+        } else {
+            Row(Modifier.padding(top = top.lp3Dp())) {
+                SlowText(marker, SlowStyle.TITLE, maxLines = 1, modifier = Modifier.width(64.lp3Dp()))
+                SlowText(text, SlowStyle.TITLE, modifier = Modifier.weight(1f))
             }
         }
     }
@@ -370,5 +399,15 @@ class EpisodeScreen(
             if (queuePlace != QueuePlace.PLAYING) MenuRow("Play next", viewModel::playNext)
             MenuRow(if (episode.isArchived) "Unarchive" else "Archive", viewModel::toggleArchived)
         }
+    }
+}
+
+private fun NoteBlock.annotated(): AnnotatedString = buildAnnotatedString {
+    spans.forEach { span ->
+        val style = SpanStyle(
+            fontWeight = if (span.bold) FontWeight.Bold else null,
+            fontStyle = if (span.italic) FontStyle.Italic else null,
+        )
+        withStyle(style) { append(span.text) }
     }
 }

@@ -4,9 +4,9 @@ import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 
 /** The two badges the Pocket Casts app offers, plus none. */
 enum class BadgeMode(val label: String) {
-    OFF("OFF"),
-    UNFINISHED("UNFINISHED"),
-    LATEST("LATEST"),
+    OFF("Off"),
+    UNFINISHED("Unfinished"),
+    LATEST("Latest"),
 }
 
 sealed interface PodcastBadge {

@@ -27,7 +27,7 @@ So this is a tool for the Light Phone III that signs into your Pocket Casts acco
 - Syncs listening position both ways — start on the web, finish on the phone
 - Syncs Up Next both ways: play next, play last, move up, down or to the top, remove, clear
 - Mark played or unplayed, archive and star, all synced with your account
-- Show notes as plain text, saved so they open offline
+- Show notes with their formatting (bold, italics, headings, lists), saved so they open offline
 - Mark a whole show played, or unsubscribe from it
 - A seek bar you can drag, 15-second skips (on the lock screen too), playback speed with a default for new episodes
 - A sleep timer: 15, 30 or 60 minutes, or the end of the episode

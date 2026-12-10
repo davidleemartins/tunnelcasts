@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
 import com.jomurgel.pocketcasts.data.DownloadManager
@@ -297,27 +298,38 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(start = 40.lp3Dp(), end = 40.lp3Dp(), top = 40.lp3Dp(), bottom = 24.lp3Dp()),
+                    .padding(start = 96.lp3Dp(), end = 96.lp3Dp(), top = 64.lp3Dp(), bottom = 16.lp3Dp()),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Info(
-                    shown = shown,
-                    showArtwork = showArtwork,
-                    status = attachError
-                        ?: playbackError?.let { "Playback problem (${it.kind}). Try again." }
-                        ?: "Synced from your other devices. Press play to resume.".takeIf { shown?.synced == true }
-                        ?: playbackStatusLine(nowPlaying.takeIf { localIsCurrent }, playing, preparing),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(20.lp3Dp())) {
+                Info(shown = shown, showArtwork = showArtwork)
+                val status = attachError
+                    ?: playbackError?.let { "Playback problem (${it.kind}). Try again." }
+                    ?: "Synced. Press play to resume.".takeIf { shown?.synced == true }
+                    ?: playbackStatusLine(nowPlaying.takeIf { localIsCurrent }, playing, preparing)
+                Column {
                     SeekBar(
                         fraction = if (clockDurationMs > 0) clockPositionMs.toFloat() / clockDurationMs else 0f,
                         onSeek = { viewModel.seekTo(it, clockDurationMs) },
                         onScrub = { scrubbing = it },
                         enabled = localIsCurrent && clockDurationMs > 0,
                     )
-                    Row(Modifier.fillMaxWidth()) {
-                        SlowText(formatClock(clockPositionMs), SlowStyle.META, secondary = true, modifier = Modifier.weight(1f))
-                        SlowText("−${formatClock((clockDurationMs - clockPositionMs).coerceAtLeast(0))}", SlowStyle.META, secondary = true)
+                    // What playback is doing sits between the times, out of the way of the stack above.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.lp3Dp())) {
+                        SlowText(formatClock(clockPositionMs), SlowStyle.META, secondary = true, modifier = Modifier.alignByBaseline())
+                        SlowText(
+                            text = status.orEmpty(),
+                            style = SlowStyle.META,
+                            secondary = true,
+                            maxLines = 2,
+                            align = TextAlign.Center,
+                            modifier = Modifier.weight(1f).alignByBaseline(),
+                        )
+                        SlowText(
+                            text = "−${formatClock((clockDurationMs - clockPositionMs).coerceAtLeast(0))}",
+                            style = SlowStyle.META,
+                            secondary = true,
+                            modifier = Modifier.alignByBaseline(),
+                        )
                     }
                 }
                 Controls(playing = playing || (preparing && localIsCurrent), enabled = shown != null) {
@@ -337,30 +349,33 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
         val synced: Boolean = false,
     )
 
+    /** The cover, then the episode and its show, stacked down the middle. */
     @Composable
-    private fun Info(shown: Shown?, showArtwork: Boolean, status: String?) {
+    private fun Info(shown: Shown?, showArtwork: Boolean) {
         if (shown == null) {
-            SlowText("Nothing playing. Pick an episode from a podcast.", SlowStyle.TITLE, secondary = true)
+            SlowText(
+                text = "Nothing playing. Pick an episode from a podcast.",
+                style = SlowStyle.TITLE,
+                secondary = true,
+                align = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
             return
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(40.lp3Dp())) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             if (showArtwork) {
-                CoverImage(viewModel.artwork, shown.podcastUuid, shown.show, CoverSize.LARGE, Modifier.size(360.lp3Dp()))
+                CoverImage(
+                    viewModel.artwork,
+                    shown.podcastUuid,
+                    shown.show,
+                    CoverSize.LARGE,
+                    Modifier.padding(bottom = 32.lp3Dp()).size(280.lp3Dp()),
+                )
             }
-            InfoText(shown, status)
-        }
-    }
-
-    @Composable
-    private fun InfoText(shown: Shown, status: String?) {
-        Column(verticalArrangement = Arrangement.spacedBy(16.lp3Dp())) {
-            SlowText(shown.title, SlowStyle.MENU, maxLines = 3)
-            if (shown.show.isNotBlank()) SlowText(shown.show, SlowStyle.META, secondary = true, maxLines = 2)
-            shown.episode?.let { episode ->
-                val line = listOfNotNull(shortDate(episode.publishedAt), episode.durationSec.takeIf { it > 0 }?.let(::formatDuration))
-                SlowText(line.joinToString(" · "), SlowStyle.META, secondary = true, maxLines = 1)
+            SlowText(shown.title, SlowStyle.MENU, maxLines = 2, align = TextAlign.Center)
+            if (shown.show.isNotBlank()) {
+                SlowText(shown.show, SlowStyle.META, secondary = true, maxLines = 1, align = TextAlign.Center)
             }
-            status?.let { SlowText(it, SlowStyle.META, secondary = true, maxLines = 2) }
         }
     }
 
@@ -368,8 +383,8 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
     private fun Controls(playing: Boolean, enabled: Boolean, onPlayPause: () -> Unit) {
         val colors = LightThemeTokens.colors
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.lp3Dp()),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(40.lp3Dp(), Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SkipButton(SlowIcons.SKIP_BACK_RING, "Skip back 15 seconds", viewModel::skipBack)
@@ -395,14 +410,16 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
             contentAlignment = Alignment.Center,
         ) {
             SlowIcon(icon, 112, contentDescription = label)
-            SlowText("15", SlowStyle.BUTTON, maxLines = 1, modifier = Modifier.padding(top = 12.lp3Dp()))
+            // Centred on the ring's middle: the line box trimmed to the glyphs, so it
+            // doesn't sit low on the font's descent.
+            SlowText("15", SlowStyle.SKIP, maxLines = 1, trimmed = true)
         }
     }
 
     @Composable
     private fun BottomControls(speed: Float, sleepTimer: SleepTimer, sleepLabel: String) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(160.lp3Dp()).padding(horizontal = 80.lp3Dp()),
+            modifier = Modifier.fillMaxWidth().height(160.lp3Dp()).padding(horizontal = 120.lp3Dp()),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -463,7 +480,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
             horizontalArrangement = Arrangement.spacedBy(24.lp3Dp()),
         ) {
             SlowText(label, SlowStyle.TITLE, maxLines = 1, modifier = Modifier.weight(1f))
-            note?.let { SlowText(it, SlowStyle.LABEL, secondary = true, maxLines = 1) }
+            note?.let { SlowText(it, SlowStyle.META, secondary = true, maxLines = 1) }
             if (selected) SlowIcon(SlowIcons.CHECK, 56, contentDescription = "Selected")
         }
     }

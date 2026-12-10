@@ -1,7 +1,6 @@
 package com.jomurgel.pocketcasts.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -15,8 +14,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import com.jomurgel.pocketcasts.ui.theme.SlowStyle
 import com.jomurgel.pocketcasts.ui.theme.SlowText
 import com.jomurgel.pocketcasts.ui.theme.lp3Dp
@@ -78,7 +82,7 @@ fun BoxScope.BottomSheet(
     Box(
         Modifier
             .matchParentSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(colors.background.copy(alpha = 0.6f))
             .lightClickable(hapticsEnabled = false, onClickLabel = "Close", onClick = onDismiss),
     )
     Column(
@@ -86,7 +90,7 @@ fun BoxScope.BottomSheet(
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .background(colors.background, shape)
-            .border(width = 6.lp3Dp(), color = colors.content, shape = shape)
+            .topEdge(width = 6.lp3Dp(), radius = 40.lp3Dp(), color = colors.content)
             .padding(top = 24.lp3Dp(), bottom = 40.lp3Dp()),
     ) {
         Row(
@@ -154,4 +158,22 @@ fun MenuRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, e
     ) {
         SlowText(label, SlowStyle.MENU, secondary = !enabled, maxLines = 1)
     }
+}
+
+/**
+ * A rule along the top of a sheet that follows its rounded corners down to
+ * the sides and stops there, so the sheet has no outline at its sides or foot.
+ */
+@Composable
+private fun Modifier.topEdge(width: Dp, radius: Dp, color: Color): Modifier = drawBehind {
+    val w = width.toPx()
+    val r = radius.toPx()
+    val inset = w / 2
+    val path = Path().apply {
+        moveTo(inset, r)
+        arcTo(Rect(inset, inset, 2 * r - inset, 2 * r - inset), 180f, 90f, forceMoveTo = false)
+        lineTo(size.width - r, inset)
+        arcTo(Rect(size.width - 2 * r + inset, inset, size.width - inset, 2 * r - inset), 270f, 90f, forceMoveTo = false)
+    }
+    drawPath(path, color, style = Stroke(w))
 }

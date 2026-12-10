@@ -46,13 +46,13 @@ fun NewDot(modifier: Modifier = Modifier) {
 
 /** A grey uppercase heading over a group of rows. */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+fun SectionLabel(text: String, modifier: Modifier = Modifier, topPx: Int = 32) {
     SlowText(
         text = text,
         style = SlowStyle.LABEL,
         secondary = true,
         maxLines = 1,
-        modifier = modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 32.lp3Dp(), bottom = 8.lp3Dp()),
+        modifier = modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = topPx.lp3Dp(), bottom = 8.lp3Dp()),
     )
 }
 
@@ -125,10 +125,10 @@ fun EpisodeRow(
                     horizontalArrangement = Arrangement.spacedBy(20.lp3Dp()),
                 ) {
                     ProgressLine(progress, Modifier.width(240.lp3Dp()))
-                    progressLabel?.let { SlowText(it, SlowStyle.META, secondary = true, maxLines = 1) }
+                    progressLabel?.let { SlowText(it, SlowStyle.CAPTION, secondary = true, maxLines = 1) }
                 }
             } else if (bottomLine != null) {
-                SlowText(bottomLine, SlowStyle.META, secondary = true, maxLines = 1)
+                SlowText(bottomLine, SlowStyle.CAPTION, secondary = true, maxLines = 1)
             }
         }
         RoundPlayButton(playing = playing, onClick = onPlay)
@@ -199,6 +199,7 @@ fun ActionButton(
     heightPx: Int = 160,
     iconPx: Int = 60,
     enabled: Boolean = true,
+    gapPx: Int = 8,
 ) {
     val colors = LightThemeTokens.colors
     val shape = RoundedCornerShape(20.lp3Dp())
@@ -211,7 +212,7 @@ fun ActionButton(
             .border(5.lp3Dp(), edge, shape)
             .lightClickable(enabled = enabled, role = Role.Button, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.lp3Dp(), Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(gapPx.lp3Dp(), Alignment.CenterVertically),
     ) {
         SlowIcon(icon, iconPx, tint = ink)
         SlowText(label, SlowStyle.BUTTON, color = ink, maxLines = 1)

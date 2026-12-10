@@ -149,6 +149,8 @@ class EpisodeCollectionScreen(
                     } else {
                         null
                     },
+                    // Downloads' CLEAR comes and goes; the title shouldn't move with it.
+                    wideSides = true,
                 )
             },
         ) {
