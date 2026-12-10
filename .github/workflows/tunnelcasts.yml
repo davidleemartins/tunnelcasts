@@ -90,6 +90,13 @@ jobs:
       - name: Tunnel unit tests and harness build
         run: ./gradlew -p ci/wg-harness --stacktrace test installDist
 
+      # How fast this runner encrypts and decrypts full-size tunnel packets.
+      # A throwaway random key, made and wiped inside the harness.
+      - name: Encryption speed
+        run: |
+          ci/wg-harness/build/install/wg-harness/bin/wg-harness crypto --seconds 3 | tee "$RUNNER_TEMP/crypto.txt"
+          echo "### Encryption: $(grep ^RESULT "$RUNNER_TEMP/crypto.txt")" >> "$GITHUB_STEP_SUMMARY"
+
       # A fresh peer with throwaway keys for this run only. They live in a temp
       # directory that disappears with the runner and are never printed.
       - name: Start a throwaway WireGuard peer
@@ -185,16 +192,25 @@ jobs:
           ci/wg-harness/build/install/wg-harness/bin/wg-harness probe --conf "$WORK/client-internet.conf" | tee "$WORK/probe.txt"
           grep -q '"ip"' "$WORK/probe.txt"
 
-      # Loss, delay and reordering on the peer's side, from the kernel's netem.
+      # Loss and delay on the peer's side, from the kernel's netem. The first
+      # is a plain lossy link. The second adds 15 ms of jitter, which also
+      # reorders packets heavily. An earlier version of this test also sent 5%
+      # of packets with no delay at all ("reorder 5%"); that makes the round
+      # trip look 200 times shorter than it is, which no real link does, and
+      # it trips up the server's loss detection once SACK is on.
       - name: 50 MiB download over a lossy link
         if: github.event_name != 'workflow_dispatch' || inputs.long
         run: |
           sudo modprobe sch_netem || true
-          sudo tc qdisc add dev wgpeer0 root netem delay 40ms 15ms loss 2% reorder 5%
           export JAVA_OPTS="-Djavax.net.ssl.trustStore=$WORK/truststore.p12 -Djavax.net.ssl.trustStorePassword=testtrust -Djavax.net.ssl.trustStoreType=PKCS12"
-          ci/wg-harness/build/install/wg-harness/bin/wg-harness fetch --conf "$WORK/client.conf" \
-            --url https://files.tunnel.test:8443/blob.bin --out "$WORK/lossy.bin" --sha256 "$(cat "$WORK/blob.sha256")" | tee "$WORK/lossy.txt"
-          echo "### Lossy link (40 ms, 2% loss, 5% reorder): $(grep ^RESULT "$WORK/lossy.txt")" >> "$GITHUB_STEP_SUMMARY"
+          lossy() {
+            sudo tc qdisc replace dev wgpeer0 root netem $2
+            ci/wg-harness/build/install/wg-harness/bin/wg-harness fetch --conf "$WORK/client.conf" \
+              --url https://files.tunnel.test:8443/blob.bin --out "$WORK/$1.bin" --sha256 "$(cat "$WORK/blob.sha256")" | tee "$WORK/$1.txt"
+            echo "### $3: $(grep ^RESULT "$WORK/$1.txt")" >> "$GITHUB_STEP_SUMMARY"
+          }
+          lossy lossy "delay 40ms loss 1%" "Lossy link (40 ms, 1% loss)"
+          lossy rough "delay 40ms 15ms loss 2%" "Rough link (40 ms, 15 ms jitter, 2% loss)"
           sudo tc qdisc del dev wgpeer0 root
 
       # The harness output from the steps above, searched for the throwaway keys.
