@@ -211,3 +211,67 @@ internal fun writeIntBe(b: ByteArray, off: Int, v: Int) {
     b[off + 2] = (v ushr 8).toByte()
     b[off + 3] = v.toByte()
 }
+
+/**
+ * One direction of a session's transport encryption, set up once and reused
+ * for every packet so the hot path doesn't build a new cipher and copy the
+ * key each time. Callers lock around [seal] and [open]; one instance isn't
+ * safe for two threads at once. [wipe] overwrites the key inside it.
+ */
+internal class WgPacketCipher(key: ByteArray, private val encrypt: Boolean) {
+    private val cipher = ChaCha20Poly1305()
+    private val nonce = ByteArray(12)
+
+    init {
+        // WireGuard nonces always start with four zero bytes, so this one is
+        // never used for a packet and can't trip Bouncy Castle's nonce-reuse check.
+        nonce.fill(0xff.toByte(), 0, 4)
+        cipher.init(encrypt, AEADParameters(KeyParameter(key), WgCrypto.TAG_LEN * 8, nonce))
+        nonce.fill(0, 0, 4)
+    }
+
+    /**
+     * Encrypts [length] bytes of [input] followed by [padding] zero bytes into
+     * [out] at [outOffset], tag included. Returns the bytes written.
+     */
+    fun seal(counter: Long, input: ByteArray, offset: Int, length: Int, padding: Int, out: ByteArray, outOffset: Int): Int {
+        check(encrypt)
+        start(counter)
+        var written = cipher.processBytes(input, offset, length, out, outOffset)
+        if (padding > 0) written += cipher.processBytes(ZEROS, 0, padding, out, outOffset + written)
+        written += cipher.doFinal(out, outOffset + written)
+        return written
+    }
+
+    /** Decrypts and checks a packet; the plaintext comes back in a new array. */
+    fun open(counter: Long, input: ByteArray, offset: Int, length: Int): ByteArray {
+        check(!encrypt)
+        if (length < WgCrypto.TAG_LEN) throw WgProtocolException("authentication failed")
+        start(counter)
+        val out = ByteArray(length - WgCrypto.TAG_LEN)
+        try {
+            var written = cipher.processBytes(input, offset, length, out, 0)
+            written += cipher.doFinal(out, written)
+            return if (written == out.size) out else out.copyOf(written)
+        } catch (e: InvalidCipherTextException) {
+            out.fill(0)
+            throw WgProtocolException("authentication failed")
+        }
+    }
+
+    fun wipe() {
+        // Re-keying with zeros overwrites the key Bouncy Castle keeps inside.
+        nonce.fill(0x55.toByte())
+        cipher.init(encrypt, AEADParameters(KeyParameter(ByteArray(WgCrypto.KEY_LEN)), WgCrypto.TAG_LEN * 8, nonce))
+    }
+
+    private fun start(counter: Long) {
+        writeLongLe(nonce, 4, counter)
+        // A null key keeps the one set up in init; only the nonce changes.
+        cipher.init(encrypt, AEADParameters(null, WgCrypto.TAG_LEN * 8, nonce))
+    }
+
+    companion object {
+        private val ZEROS = ByteArray(16)
+    }
+}

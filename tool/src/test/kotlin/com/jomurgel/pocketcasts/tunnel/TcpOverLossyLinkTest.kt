@@ -23,10 +23,12 @@ class TcpOverLossyLinkTest {
         readTimeoutMillis: Int = 30_000,
         receiveWindow: Int = TcpConnection.RECEIVE_BUFFER,
         slowReader: Boolean = false,
+        sack: Boolean = false,
+        dropToClient: (Long, Boolean) -> Boolean = { _, _ -> false },
     ): Pair<Long, TestTcpServer> {
         val stack = NetStack(clientIp, 1420)
         stack.receiveWindow = receiveWindow
-        val server = TestTcpServer(serverIp, 80, bytes)
+        val server = TestTcpServer(serverIp, 80, bytes, sack = sack, dropToClient = dropToClient)
         val toServer = SimulatedLink(seed, loss, duplicate, corrupt, 2, jitterMillis) { server.onPacket(it) }
         val toClient = SimulatedLink(seed * 31 + 7, loss, duplicate, corrupt, 2, jitterMillis) { stack.deliver(it) }
         stack.link = toServer
@@ -78,6 +80,50 @@ class TcpOverLossyLinkTest {
     fun lossyLink() {
         val (_, server) = download(seed = 2, bytes = 3L * 1024 * 1024, loss = 0.05)
         assertTrue(server.retransmits > 0, "the test should have forced retransmits")
+    }
+
+    @Test
+    fun sackTellsTheServerExactlyWhatArrived() {
+        // Lose one segment once. Our ACKs should then carry a SACK block
+        // that starts right after the hole.
+        val segment = 1380L
+        val hole = 20 * segment
+        val (_, server) = download(seed = 13, bytes = 1L * 1024 * 1024, sack = true, dropToClient = { offset, again ->
+            offset == hole && !again
+        })
+        assertTrue(server.sackOn, "SACK should be agreed in the handshake")
+        assertTrue(server.sackBlocksSeen.any { it.first == hole + segment }, "a SACK block should start after the hole: ${server.sackBlocksSeen.take(5)}")
+        assertTrue(server.sackBlocksSeen.all { it.first > hole && it.second > it.first }, "no block should cover the hole")
+    }
+
+    @Test
+    fun duplicatesAreReportedWithDsack() {
+        val (_, server) = download(seed = 15, bytes = 1L * 1024 * 1024, duplicate = 0.2, sack = true)
+        assertTrue(server.duplicatesReported > 0, "duplicate segments should come back as D-SACK blocks")
+    }
+
+    @Test
+    fun sackIsOffWhenTheServerDoesNotOfferIt() {
+        val segment = 1380L
+        val (_, server) = download(seed = 14, bytes = 512L * 1024, dropToClient = { offset, again ->
+            offset == 10 * segment && !again
+        })
+        assertTrue(!server.sackOn)
+        assertTrue(server.sackBlocksSeen.isEmpty())
+    }
+
+    @Test
+    fun lossyLinkWithSack() {
+        val (_, server) = download(seed = 2, bytes = 3L * 1024 * 1024, loss = 0.05, sack = true)
+        assertTrue(server.retransmits > 0, "the test should have forced retransmits")
+        assertTrue(server.sackBlocksSeen.isNotEmpty(), "losses should have produced SACK blocks")
+    }
+
+    @Test
+    fun everythingAtOnceWithSack() {
+        for (seed in 20L..22L) {
+            download(seed, bytes = 1L * 1024 * 1024, loss = 0.03, duplicate = 0.05, corrupt = 0.02, jitterMillis = 10, sack = true)
+        }
     }
 
     @Test

@@ -14,8 +14,15 @@ import kotlin.concurrent.withLock
  * does: send a request, then receive a large download. It has the three-way
  * handshake, in-order delivery with reassembly of out-of-order segments,
  * delayed and duplicate ACKs, a receive window with window scaling,
- * retransmission on a backed-off timer (RFC 6298) plus fast retransmit, and
- * FIN/RST handling. No urgent data, SACK or timestamps.
+ * retransmission on a backed-off timer (RFC 6298) plus fast retransmit,
+ * selective acknowledgements as the receiver (RFC 2018, with D-SACK from
+ * RFC 2883), and FIN/RST handling. No urgent data or timestamps.
+ *
+ * SACK matters because this side is almost always the receiver: when a
+ * packet is lost, our ACKs tell the server exactly which later data already
+ * arrived, so it resends just the hole instead of guessing. D-SACK reports
+ * data that arrived twice, which tells the server a resend wasn't needed
+ * (the packet was only late), so it can take back the slowdown.
  *
  * Sequence numbers are Ints compared with wrap-around arithmetic; positions
  * in the received stream are tracked as Longs so a multi-gigabyte download
@@ -67,6 +74,11 @@ internal class TcpConnection(
     private val recvBuf = ByteQueue()
     private val outOfOrder = TreeMap<Long, ByteArray>()
     private var outOfOrderBytes = 0
+    private var sackPermitted = false
+    private var lastOutOfOrderPos = -1L // where the newest out-of-order data landed, for SACK
+    private var dsack = false // a duplicate to report in the next ACK (RFC 2883)
+    private var dsackStart = 0
+    private var dsackEnd = 0
     private var finPos = -1L
     private var finReceived = false
     private var unackedSegments = 0
@@ -258,6 +270,7 @@ internal class TcpConnection(
             return
         }
         if (!acceptable) {
+            if (payloadLen > 0 && rel < 0 && rel + payloadLen <= 0) noteDuplicate(seq, seq + payloadLen)
             sendAck()
             return
         }
@@ -321,6 +334,7 @@ internal class TcpConnection(
         var position = rcvPos + rel
         if (position < rcvPos) {
             val skip = (rcvPos - position).toInt()
+            noteDuplicate(rcvNxt - skip, rcvNxt)
             start += skip
             length -= skip
             position = rcvPos
@@ -344,12 +358,28 @@ internal class TcpConnection(
                 if (unackedSegments >= 2) sendAck() else if (ackDeadline == 0L) ackDeadline = System.nanoTime() + DELAYED_ACK_NANOS
             }
         } else {
-            if (!outOfOrder.containsKey(position) && outOfOrderBytes + length <= receiveCapacity) {
+            if (alreadyHeld(position, length)) {
+                val seq = rcvNxt + (position - rcvPos).toInt()
+                noteDuplicate(seq, seq + length)
+            } else if (outOfOrderBytes + length <= receiveCapacity) {
                 outOfOrder[position] = p.copyOfRange(start, start + length)
                 outOfOrderBytes += length
+                lastOutOfOrderPos = position
             }
             sendAck() // duplicate ACK so the sender retransmits the hole quickly
         }
+    }
+
+    private fun noteDuplicate(start: Int, end: Int) {
+        dsack = true
+        dsackStart = start
+        dsackEnd = end
+    }
+
+    /** True if out-of-order data we hold already covers these bytes, so a repeat isn't stored twice. */
+    private fun alreadyHeld(position: Long, length: Int): Boolean {
+        val held = outOfOrder.floorEntry(position) ?: return false
+        return held.key + held.value.size >= position + length
     }
 
     private fun drainOutOfOrder() {
@@ -493,12 +523,14 @@ internal class TcpConnection(
     }
 
     private fun sendSyn() {
-        val seg = ByteArray(28)
-        fillHeader(seg, iss, 0, SYN, 28)
+        val seg = ByteArray(32)
+        fillHeader(seg, iss, 0, SYN, 32)
         writeShortBe(seg, 14, minOf(receiveCapacity, 65_535))
-        // Options: MSS, then window scale padded with a NOP.
+        // Options: MSS, window scale padded with a NOP, and SACK-permitted
+        // padded with two NOPs.
         seg[20] = 2; seg[21] = 4; writeShortBe(seg, 22, ourMss)
         seg[24] = 1; seg[25] = 3; seg[26] = 3; seg[27] = WINDOW_SHIFT.toByte()
+        seg[28] = 1; seg[29] = 1; seg[30] = 4; seg[31] = 2
         emit(seg)
         if (retries == 0) {
             timing = true
@@ -509,11 +541,61 @@ internal class TcpConnection(
 
     private fun sendAck() {
         if (state == State.CLOSED || state == State.SYN_SENT) return
-        val seg = ByteArray(20)
-        fillHeader(seg, sndNxt, rcvNxt, ACK, 20)
+        val blocks = sackBlocks()
+        val headerLen = if (blocks.isEmpty()) 20 else 20 + 4 + 8 * (blocks.size / 2)
+        val seg = ByteArray(headerLen)
+        fillHeader(seg, sndNxt, rcvNxt, ACK, headerLen)
         writeShortBe(seg, 14, windowField())
+        if (blocks.isNotEmpty()) {
+            seg[20] = 1; seg[21] = 1; seg[22] = 5; seg[23] = (2 + 8 * (blocks.size / 2)).toByte()
+            for (i in blocks.indices) writeIntBe(seg, 24 + 4 * i, blocks[i])
+        }
         emit(seg)
         ackSent()
+    }
+
+    /**
+     * The SACK blocks for our next ACK, as left/right edge sequence numbers:
+     * a D-SACK block for duplicate data first if there is one (RFC 2883),
+     * then the block holding the newest out-of-order data (RFC 2018), then
+     * the others nearest the hole first, at most [MAX_SACK_BLOCKS] in all.
+     */
+    private fun sackBlocks(): IntArray {
+        val duplicate = dsack
+        dsack = false
+        if (!sackPermitted || (outOfOrder.isEmpty() && !duplicate)) return NO_SACK
+        // Merge what we hold into contiguous ranges of stream positions.
+        val ranges = ArrayList<LongArray>()
+        for ((pos, data) in outOfOrder) {
+            val end = pos + data.size
+            val last = ranges.lastOrNull()
+            if (last != null && pos <= last[1]) {
+                if (end > last[1]) last[1] = end
+            } else {
+                ranges.add(longArrayOf(pos, end))
+            }
+        }
+        val newest = ranges.indexOfFirst { lastOutOfOrderPos >= it[0] && lastOutOfOrderPos < it[1] }
+        val ordered = ArrayList<LongArray>(MAX_SACK_BLOCKS)
+        if (duplicate) {
+            ordered.add(longArrayOf(rcvPos + (dsackStart - rcvNxt), rcvPos + (dsackEnd - rcvNxt)))
+        }
+        if (newest >= 0) ordered.add(ranges[newest])
+        for (i in ranges.indices) {
+            if (ordered.size == MAX_SACK_BLOCKS) break
+            if (i != newest) ordered.add(ranges[i])
+        }
+        // A D-SACK block inside a later block is fine (RFC 2883 4.1.2), but a
+        // second copy of the same range adds nothing.
+        if (duplicate && ordered.size > 1 && ordered[0][0] == ordered[1][0] && ordered[0][1] == ordered[1][1]) {
+            ordered.removeAt(1)
+        }
+        val out = IntArray(ordered.size * 2)
+        for (i in ordered.indices) {
+            out[2 * i] = rcvNxt + (ordered[i][0] - rcvPos).toInt()
+            out[2 * i + 1] = rcvNxt + (ordered[i][1] - rcvPos).toInt()
+        }
+        return out
     }
 
     private fun ackSent() {
@@ -581,6 +663,7 @@ internal class TcpConnection(
     private fun parseSynOptions(p: ByteArray, off: Int, len: Int) {
         var i = 0
         var peerScales = false
+        var peerSacks = false
         while (i < len) {
             val kind = p[off + i].toInt() and 0xff
             if (kind == 0) break
@@ -597,6 +680,7 @@ internal class TcpConnection(
                     sndShift = minOf(p[off + i + 2].toInt() and 0xff, 14)
                     peerScales = true
                 }
+                4 -> if (optLen == 2) peerSacks = true
             }
             i += optLen
         }
@@ -605,6 +689,8 @@ internal class TcpConnection(
             sndShift = 0
             rcvShift = 0
         }
+        // We always offer SACK, so it's on whenever the server offers it too.
+        sackPermitted = peerSacks
     }
 
     private fun sampleRtt(now: Long) {
@@ -638,6 +724,8 @@ internal class TcpConnection(
         ackDeadline = 0
         outOfOrder.clear()
         outOfOrderBytes = 0
+        lastOutOfOrderPos = -1
+        dsack = false
         if (appClosed) recvBuf.clear()
         sendBuf.clear()
         changed.signalAll()
@@ -665,5 +753,9 @@ internal class TcpConnection(
         private val CLOSE_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30)
         private const val MAX_SYN_RETRIES = 5
         private const val MAX_RETRIES = 12
+
+        /** Four blocks fit in the 40 option bytes when timestamps aren't used (RFC 2018). */
+        private const val MAX_SACK_BLOCKS = 4
+        private val NO_SACK = IntArray(0)
     }
 }

@@ -234,6 +234,10 @@ internal class WgKeypair(
     private val sendCounter = java.util.concurrent.atomic.AtomicLong(0)
     val replay = WgReplayWindow()
 
+    /** Reused ciphers for each direction. Lock on the cipher while using it. */
+    val sealer = WgPacketCipher(sendKey, encrypt = true)
+    val opener = WgPacketCipher(receiveKey, encrypt = false)
+
     fun nextSendCounter(): Long = sendCounter.getAndIncrement()
 
     val sentCount: Long get() = sendCounter.get()
@@ -243,6 +247,8 @@ internal class WgKeypair(
     fun wipe() {
         sendKey.fill(0)
         receiveKey.fill(0)
+        synchronized(sealer) { sealer.wipe() }
+        synchronized(opener) { opener.wipe() }
     }
 }
 

@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts.tunnel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 /** Checks the crypto building blocks against published test vectors. */
 class WgCryptoTest {
@@ -155,5 +156,55 @@ class WgCryptoTest {
         val nonce = hex("00000000" + "0807060504030201")
         val direct = WgCrypto.chachaPoly(true, key, nonce, ladies, 0, ladies.size, ByteArray(0))
         assertEquals(direct.toHex(), viaCounter.toHex())
+    }
+
+    @Test
+    fun reusedPacketCipherMatchesTheOneShotAead() {
+        val key = ByteArray(32) { (it * 7).toByte() }
+        val sealer = WgPacketCipher(key, encrypt = true)
+        val opener = WgPacketCipher(key, encrypt = false)
+        // Many packets in a row, odd lengths and offsets, counter 0 included.
+        for (counter in 0L..40L) {
+            val length = (counter * 37 % 1500).toInt()
+            val source = ByteArray(length + 9) { (it xor counter.toInt()).toByte() }
+            val padding = ((length + 15) and 15.inv()) - length
+            val padded = ByteArray(length + padding).also { System.arraycopy(source, 5, it, 0, length) }
+            val expected = WgCrypto.aeadSeal(key, counter, padded, ByteArray(0))
+            val out = ByteArray(3 + expected.size)
+            val written = sealer.seal(counter, source, 5, length, padding, out, 3)
+            assertEquals(expected.size, written)
+            assertEquals(expected.toHex(), out.copyOfRange(3, out.size).toHex(), "counter $counter")
+            assertEquals(padded.toHex(), opener.open(counter, out, 3, written).toHex())
+        }
+    }
+
+    @Test
+    fun reusedPacketCipherRejectsTamperingAndKeepsWorking() {
+        val key = ByteArray(32) { 9 }
+        val sealer = WgPacketCipher(key, encrypt = true)
+        val opener = WgPacketCipher(key, encrypt = false)
+        val out = ByteArray(ladies.size + 16)
+        sealer.seal(1, ladies, 0, ladies.size, 0, out, 0)
+        val bad = out.copyOf().also { it[4] = (it[4].toInt() xor 1).toByte() }
+        assertFailsWith<WgProtocolException> { opener.open(1, bad, 0, bad.size) }
+        assertFailsWith<WgProtocolException> { opener.open(2, out, 0, out.size) } // wrong counter
+        assertFailsWith<WgProtocolException> { opener.open(1, out, 0, 10) } // too short
+        assertEquals(ladies.toHex(), opener.open(1, out, 0, out.size).toHex())
+    }
+
+    @Test
+    fun wipedPacketCipherNoLongerHasTheKey() {
+        val key = ByteArray(32) { 5 }
+        val sealer = WgPacketCipher(key, encrypt = true)
+        val opener = WgPacketCipher(key, encrypt = false)
+        val out = ByteArray(ladies.size + 16)
+        sealer.seal(7, ladies, 0, ladies.size, 0, out, 0)
+        opener.wipe()
+        assertFailsWith<WgProtocolException> { opener.open(7, out, 0, out.size) }
+        sealer.wipe()
+        val after = ByteArray(ladies.size + 16)
+        sealer.seal(8, ladies, 0, ladies.size, 0, after, 0)
+        val withRealKey = WgCrypto.aeadSeal(key, 8, ladies, ByteArray(0))
+        assertTrue(withRealKey.toHex() != after.toHex(), "a wiped cipher must not still encrypt with the old key")
     }
 }

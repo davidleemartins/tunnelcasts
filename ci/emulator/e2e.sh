@@ -81,6 +81,13 @@ adb root; sleep 3; adb wait-for-device
 adb shell pm path com.thelightphone.sdk.emulator
 adb shell dumpsys package com.thelightphone.sdk.emulator | grep -m1 "userId=" || true
 
+step "Screen size of the Light Phone III"
+# 1080 x 1240 at 3x, the size Light's own UI previews use, so the screens and
+# screenshots have the phone's shape rather than the emulator's default.
+adb shell wm size 1080x1240
+adb shell wm density 480
+adb shell wm size
+
 step "Install Tunnelcasts"
 adb install -r "$TOOL_APK"
 
