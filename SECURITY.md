@@ -114,9 +114,9 @@ Built, but only tested on the emulator so far.
 | Tunnel screen shows the config, Test tunnel shows country, city and IP | Emulator in CI | Passes (Config loaded, server host and upload time shown; Test tunnel showed country, city and IP through the throwaway peer) |
 | Remove config leaves nothing, and the old file can't be read back | Emulator in CI | Passes (no files left in either folder; the saved encrypted copy put back after removal didn't open) |
 | No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | Passes (about 140 KB of logcat, no key as base64, raw or hex) |
-| Per-show routing: tunnel shows through the tunnel, other shows unchanged, fail closed with a message, Pocket Casts addresses refused, config wiped after use | Unit tests (`TunnelDownloaderTest`, `TunnelDownloadManagerTest`) | ROUTE_UNIT |
-| Per-show setting is off by default and kept per show | Unit tests (`TunnelShowsTest`, `TunnelcastsControlsTest`) | ROUTE_UNIT |
-| Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | ROUTE_PEER |
+| Per-show routing: tunnel shows through the tunnel, other shows unchanged, fail closed with a message, Pocket Casts addresses refused, config wiped after use | Unit tests (`TunnelDownloaderTest`, `TunnelDownloadManagerTest`) | Passes |
+| Per-show setting is off by default and kept per show | Unit tests (`TunnelShowsTest`, `TunnelcastsControlsTest`) | Passes |
+| Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | Passes (setting on: downloaded through the tunnel in 2.57 s, hash matches; setting off: left to the normal download; no config: failed with the "no tunnel config" message; server that doesn't answer: failed after 20.5 s with the "didn't connect" message; no data written in either failure) |
 | The setting and the failure message on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |

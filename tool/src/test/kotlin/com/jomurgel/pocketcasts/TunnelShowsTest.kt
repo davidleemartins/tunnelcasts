@@ -17,6 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Tunnelcasts: the per-show "Download through tunnel" setting and failure messages. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TunnelShowsTest {
 
     private fun withShows(block: suspend (TunnelShows, LibraryPrefs) -> Unit) = runTest {
