@@ -4,7 +4,7 @@ Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it 
 
 I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
 
-Status: **Phase 4** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
+Status: **Phase 4** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it and never stream. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
 
 ## What needs protecting
 
@@ -60,6 +60,7 @@ Per-show downloads (Phase 4):
 - **The config is opened only for the download.** Each tunnel download decrypts the config, uses it for that one WireGuard session and wipes it when the download ends, succeeds or not.
 - **Pocket Casts never goes through the tunnel.** Sign-in, sync and every other Pocket Casts request use Slowcast's own client, which never touches the tunnel. The tunnel's client sends no Pocket Casts token or cookie, only the same User-Agent the normal downloads send. As a second guard, `TunnelDownloader.checkAddress` refuses to send anything on a Pocket Casts domain through the tunnel, and that episode fails instead.
 - **Redirects** from the episode's address are followed inside the tunnel, as before.
+- **No streaming for tunnel shows.** Slowcast streams an episode that isn't downloaded. For a tunnel show, Tunnelcasts never does that. PLAY NOW on such an episode refuses with "This show downloads through the tunnel, so it plays only after it's downloaded." If one reaches the player another way, such as through Up Next or a queue synced from another device, `PlaybackController` gives the player a stand-in file that can't exist (`playback/TunnelcastsPlayback.kt`) instead of the episode's web address, so the player stops on it and fetches nothing. The player screen says why, and once you download the episode the player switches to the file. If the show's setting can't be read, the episode is treated as a tunnel show and doesn't stream.
 
 ## What isn't protected
 
@@ -71,7 +72,6 @@ I'd rather know the gaps than pretend there aren't any.
 - **The VPN provider sees the tunneled traffic.** Everything that goes through the tunnel is visible to the provider once it leaves their server: which audio host the phone is downloading from and how much. For an HTTPS download that's about all they see; for a plain HTTP one they'd see the whole file.
 - **The VPN provider answers the tunnel's DNS.** The DNS server in a provider's config is usually the provider's own, so they see the names looked up through the tunnel. That's the same as their seeing the traffic.
 - **The endpoint hostname is looked up on the normal connection.** Before the tunnel exists, the phone asks its normal DNS where the VPN server is. The ISP, or whoever runs that DNS, can see that the phone is connecting to that provider.
-- **Streaming a tunnel show isn't tunneled.** Only downloads go through the tunnel. If you play a tunnel show's episode that isn't downloaded, it streams over the normal connection, as in Slowcast. The episode screen says so. Download first if that matters to you.
 - **Earlier downloads stay as they were.** Episodes downloaded before you switched a show to the tunnel came over the normal connection. Delete and download them again to get them through the tunnel.
 - **The route is decided when a download starts.** Switching a show on or off doesn't change a download that's already running.
 - **Light's dev signing key is public.** The APK this repo builds by default is signed with the dev key that ships in the Light SDK. Anyone can sign an APK with that key, so allowing it in Tool Manager's Developer Keys lets any APK signed with it install as if Light approved it. Sign real installs with your own key.
@@ -117,7 +117,8 @@ Built, but only tested on the emulator so far.
 | Per-show routing: tunnel shows through the tunnel, other shows unchanged, fail closed with a message, Pocket Casts addresses refused, config wiped after use | Unit tests (`TunnelDownloaderTest`, `TunnelDownloadManagerTest`) | Passes |
 | Per-show setting is off by default and kept per show | Unit tests (`TunnelShowsTest`, `TunnelcastsControlsTest`) | Passes |
 | Routing against a real peer: through the tunnel with the hash checked, no config, a server that doesn't answer, setting off | CI (`wireguard` job, `route` harness command) | Passes (setting on: downloaded through the tunnel in 2.57 s, hash matches; setting off: left to the normal download; no config: failed with the "no tunnel config" message; server that doesn't answer: failed after 20.5 s with the "didn't connect" message; no data written in either failure) |
-| The setting and the failure message on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
+| Tunnel shows never stream: PLAY NOW refuses, a queued episode gets the stand-in file and never its web address, the player switches to the download once it lands, other shows still stream, an unreadable setting blocks streaming | Unit tests (`TunnelPlaybackTest`, `TunnelcastsControlsTest`) | Passes |
+| The setting, the failure message and the player's note on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
 | Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |
