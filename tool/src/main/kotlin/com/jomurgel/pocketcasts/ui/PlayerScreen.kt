@@ -265,7 +265,9 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
             head != null -> Shown(head.title, head.podcastUuid, queueHeadShow, queueHeadEpisode, synced = true)
             else -> null
         }
-        val clockDurationMs = shownDurationMs(durationMs, shown?.episode)
+        // The player's length is the loaded episode's; a synced head from another device has only its listing.
+        val playerDurationMs = if (localIsCurrent) durationMs else 0L
+        val clockDurationMs = shownDurationMs(playerDurationMs, shown?.episode)
         val clockPositionMs = when {
             scrubbing != null -> (scrubbing!! * clockDurationMs).toLong()
             localIsCurrent -> positionMs
@@ -288,7 +290,7 @@ class PlayerScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PlayerV
             },
             overlay = {
                 when (panel) {
-                    PlayerPanel.SLEEP -> SleepSheet(sleepTimer, sleepLabel, shown?.episode, positionMs, durationMs)
+                    PlayerPanel.SLEEP -> SleepSheet(sleepTimer, sleepLabel, shown?.episode, clockPositionMs, playerDurationMs)
                     PlayerPanel.MORE -> MorePanel(currentEpisode.takeIf { localIsCurrent })
                     null -> Unit
                 }

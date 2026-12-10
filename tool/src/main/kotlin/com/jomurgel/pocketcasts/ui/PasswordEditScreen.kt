@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.delete
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -61,7 +60,8 @@ class PasswordEditScreen(
 
     @Composable
     override fun Content() {
-        val textState = rememberTextFieldState(initialValue)
+        // Plain remember, not the saveable kind: a password has no business in saved instance state.
+        val textState = remember { TextFieldState(initialValue) }
         val keyboardOptionsFlow = rememberKeyboardOptions()
         val themeColors by LightThemeController.colors.collectAsState()
         var reveal by remember { mutableStateOf(false) }

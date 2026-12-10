@@ -11,9 +11,15 @@ import io.ktor.client.plugins.HttpTimeoutCapability
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteReadChannel
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.createTempDirectory
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,11 +29,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlin.test.AfterTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 private fun episode(uuid: String, filePath: String? = null, state: Int = DownloadState.NONE) = EpisodeEntity(
     uuid = uuid, podcastUuid = "p1", title = "Episode $uuid",
@@ -61,12 +62,13 @@ class DownloadManagerTest {
         )
     }
 
-    private fun manager(engine: MockEngine, online: Boolean = true) = DownloadManager(
+    private fun manager(engine: MockEngine, online: Boolean = true, maxUnsizedBytes: Long = Long.MAX_VALUE) = DownloadManager(
         episodeDao = episodeDao,
         client = pocketCastsHttpClient(engine),
         downloadsDir = dir,
         isOnline = { online },
         scope = managerScope,
+        maxUnsizedBytes = maxUnsizedBytes,
     )
 
     private suspend fun awaitUntil(what: String = "condition", condition: suspend () -> Boolean) {
@@ -210,6 +212,17 @@ class DownloadManagerTest {
         awaitState("e1", DownloadState.DONE)
 
         assertTrue(File(episodeDao.get("e1")!!.filePath!!).exists())
+    }
+
+    @Test
+    fun `a download that runs past its limit is stopped and leaves nothing behind`() = runTest {
+        episodeDao.insertIgnore(listOf(episode("e1")))
+        val endless = ByteArray(256 * 1024)
+        val engine = MockEngine { respond(ByteReadChannel(endless), HttpStatusCode.OK) }
+        manager(engine, maxUnsizedBytes = 64 * 1024).enqueue("e1")
+        awaitState("e1", DownloadState.FAILED)
+
+        assertEquals(emptyList(), dir.listFiles().orEmpty().map { it.name })
     }
 
     @Test

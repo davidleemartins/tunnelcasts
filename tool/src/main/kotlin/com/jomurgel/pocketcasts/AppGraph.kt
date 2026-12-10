@@ -1,6 +1,7 @@
 package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.AuthRepository
+import com.jomurgel.pocketcasts.data.runEvery
 import com.jomurgel.pocketcasts.data.DataStoreTokenStore
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
@@ -286,6 +287,7 @@ object AppGraph {
             syncMetaDao = db.syncMetaDao(),
             pruneShowPrefs = libraryPrefs(context)::pruneShows,
             onShowRemoved = { artwork(context).remove(it) },
+            unmetered = { networkPolicy(context).allowsBackgroundWork() },
         )
     }
 
@@ -295,14 +297,17 @@ object AppGraph {
      * or it would put rows and files back after they were cleared.
      */
     private suspend fun clearAccountData(context: SealedLightContext) {
-        withContext(Dispatchers.Main.immediate) { playbackController(context).reset() }
-        libraryRepository(context).stopRefresh()
-        downloadManager(context).cancelInFlight()
-        downloadManager(context).clearAll()
-        upNextQueue(context).reset()
-        artwork(context).clearAll()
-        // Per-show choices are keyed by the account's shows, so they go too.
-        libraryPrefs(context).pruneShows(emptySet())
-        withContext(Dispatchers.IO) { db(context).clearAllTables() }
+        runEvery(
+            { withContext(Dispatchers.Main.immediate) { playbackController(context).reset() } },
+            { networkPolicy(context).forgetStreamingApproval() },
+            { libraryRepository(context).stopRefresh() },
+            { downloadManager(context).cancelInFlight() },
+            { downloadManager(context).clearAll() },
+            { upNextQueue(context).reset() },
+            { artwork(context).clearAll() },
+            // Per-show choices are keyed by the account's shows, so they go too.
+            { libraryPrefs(context).pruneShows(emptySet()) },
+            { withContext(Dispatchers.IO) { db(context).clearAllTables() } },
+        )
     }
 }

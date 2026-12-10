@@ -38,6 +38,8 @@ class DownloadManager(
     private val downloadsDir: File,
     private val isOnline: suspend () -> Boolean,
     private val scope: CoroutineScope,
+    /** The most a download that doesn't say its size may run to. */
+    private val maxUnsizedBytes: Long = 2L * 1024 * 1024 * 1024,
 ) {
     // Two stages so an episode shows as queued straight away, even while an
     // earlier download is still in flight.
@@ -129,8 +131,8 @@ class DownloadManager(
         }
         episodeDao.updateDownloadState(uuid, DownloadState.DOWNLOADING, 0, null)
         downloading = uuid
-        val part = File(downloadsDir, "$uuid.part")
-        val destination = File(downloadsDir, "$uuid.mp3")
+        val part = File(downloadsDir, "${uuid.fileStem()}.part")
+        val destination = File(downloadsDir, "${uuid.fileStem()}.mp3")
         try {
             client.prepareGet(episode.audioUrl) {
                 // The client's request timeout covers the whole call, body included,
@@ -145,6 +147,8 @@ class DownloadManager(
                     throw IOException("HTTP ${response.status.value}")
                 }
                 val totalBytes = response.contentLength() ?: -1L
+                // A host that sends more than it said, or never stops, mustn't fill the phone.
+                val limit = if (totalBytes > 0) totalBytes + totalBytes / 10 else maxUnsizedBytes
                 val channel = response.bodyAsChannel()
                 var received = 0L
                 var lastReportedPercent = -1
@@ -155,6 +159,7 @@ class DownloadManager(
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         received += read
+                        if (received > limit) throw IOException("more than the episode's size")
                         if (totalBytes > 0) {
                             val percent = ((received * 100) / totalBytes).toInt()
                             if (percent >= lastReportedPercent + 5) {
@@ -183,7 +188,7 @@ class DownloadManager(
     private suspend fun sweepOrphans() {
         val downloaded = episodeDao.downloadedEpisodes()
         val claimed = downloaded.mapNotNull { it.filePath }.map { File(it).name }.toSet() +
-            listOfNotNull(downloading?.let { "$it.part" })
+            listOfNotNull(downloading?.let { "${it.fileStem()}.part" })
         downloadsDir.listFiles()?.forEach { file ->
             if (file.name !in claimed) file.delete()
         }

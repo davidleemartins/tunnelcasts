@@ -139,19 +139,31 @@ class PlaybackController(
     val sleepTimer: StateFlow<SleepTimer> = _sleepTimer.asStateFlow()
     private var sleepJob: Job? = null
 
-    suspend fun attach(factory: () -> PlayerHandle): Boolean {
-        val existing = handle
-        if (existing != null) return true
+    /** Held while a player connects, so a second screen asking waits for it instead of making another. */
+    private val attaching = Mutex()
+
+    /**
+     * Connects the player if no screen has yet. Only a ready player is kept:
+     * if connecting fails, or the screen asking goes away part way, the half
+     * made one is released and the next caller starts clean.
+     */
+    suspend fun attach(factory: () -> PlayerHandle): Boolean = attaching.withLock {
+        if (handle != null) return true
         val fresh = factory()
-        handle = fresh
-        if (!fresh.awaitReady()) {
-            handle = null
+        val ready = try {
+            fresh.awaitReady()
+        } catch (stopped: Throwable) {
+            withContext(NonCancellable) { fresh.release() }
+            throw stopped
+        }
+        if (!ready) {
             fresh.release()
             return false
         }
+        handle = fresh
         fresh.speed = _speed.value
         mirror(fresh)
-        return true
+        true
     }
 
     /**
@@ -324,6 +336,11 @@ class PlaybackController(
         loadedQueue = emptyList()
         lastKnownIndex = 0
         _isPreparing.value = false
+        // The last account's error and place mustn't show for the next one.
+        _error.value = null
+        _positionMs.value = 0
+        _durationMs.value = 0
+        lastPushAtMs = null
         handle?.stop()
     }
 
@@ -599,10 +616,20 @@ class PlaybackController(
             playing.episodeUuid,
             playing.podcastUuid,
             positionSec,
-            currentDurationMs(playing) / 1000,
+            recordedDurationMs(playing) / 1000,
             push = push,
         )
     }
+
+    /**
+     * The length a saved position is measured against: the longer of the
+     * catalog's and the file's. A file with ads stitched in runs minutes past
+     * the listing, and measuring by the listing marked it played early. The
+     * file's figure can lag a switch of episode, but erring long only delays
+     * "played", which the end of the episode settles anyway.
+     */
+    private suspend fun recordedDurationMs(playing: NowPlaying): Long =
+        maxOf(currentDurationMs(playing), _durationMs.value)
 
     /**
      * The catalog's duration when we have one. The player's own figure lags a

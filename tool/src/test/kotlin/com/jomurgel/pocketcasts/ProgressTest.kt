@@ -51,6 +51,14 @@ class ProgressStatusTest {
     }
 
     @Test
+    fun `a short episode isn't played the moment it starts`() {
+        assertEquals(PlayStatus.UNPLAYED, progressStatus(0, 20))
+        assertEquals(PlayStatus.IN_PROGRESS, progressStatus(5, 20))
+        assertEquals(PlayStatus.COMPLETE, progressStatus(19, 20))
+        assertEquals(PlayStatus.IN_PROGRESS, progressStatus(90, 120))
+    }
+
+    @Test
     fun `unknown duration never completes`() {
         assertEquals(PlayStatus.IN_PROGRESS, progressStatus(4000, 0))
     }
@@ -125,6 +133,20 @@ class ProgressRepositoryTest {
         assertEquals(1800L, pendingDao.rows["e1"]?.positionSec)
         assertEquals(PlayStatus.COMPLETE, episodeDao.get("e2")?.playStatus)
         assertEquals(1800L, episodeDao.get("e2")?.positionSec)
+    }
+
+    @Test
+    fun `a second write in the same millisecond still gets a later stamp`() = runTest {
+        seedEpisode()
+        val repo = repo(clock = { 5_000L })
+        repo.record("e1", "p1", 100, 1800)
+        val first = pendingDao.rows["e1"]!!.queuedAt
+        repo.record("e1", "p1", 115, 1800)
+
+        assertTrue(pendingDao.rows["e1"]!!.queuedAt > first)
+        // So a drain that pushed the first can't delete the second.
+        pendingDao.delete("e1", first)
+        assertEquals(115L, pendingDao.rows["e1"]?.positionSec)
     }
 
     @Test

@@ -19,16 +19,19 @@ import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.playback.QUEUE_SETTLE_MS
 import com.jomurgel.pocketcasts.playback.SEEK_READY_TIMEOUT_MS
+import com.jomurgel.pocketcasts.playback.SleepTimer
 import com.thelightphone.sdk.audio.LightAudioError
+import com.thelightphone.sdk.audio.LightAudioErrorKind
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
-import com.jomurgel.pocketcasts.playback.SleepTimer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -59,7 +62,11 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
     /** Length the loaded item turns out to have, or null if it never reports one. */
     var itemDurationMs: Long? = 1_800_000L
 
-    override suspend fun awaitReady(): Boolean = ready
+    /** When set, the player takes until this completes to connect. */
+    var readyGate: CompletableDeferred<Boolean>? = null
+    var released = false
+
+    override suspend fun awaitReady(): Boolean = readyGate?.await() ?: ready
     override fun setMediaQueue(items: List<LightAudioItem>, startIndex: Int) {
         loads++
         queue = items
@@ -90,7 +97,9 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
 
     override fun skipBack() = Unit
     override fun skipForward() = Unit
-    override fun release() = Unit
+    override fun release() {
+        released = true
+    }
 }
 
 private fun episode(
@@ -628,6 +637,63 @@ class PlaybackControllerTest {
 
         assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
         assertEquals(listOf("e1"), queue.queue.value.map { it.episodeUuid })
+        // Saved as still in progress, by the file's length, not finished by the listed one.
+        assertEquals(PlayStatus.IN_PROGRESS, pendingDao.rows["e1"]?.status)
+        assertEquals(PlayStatus.IN_PROGRESS, episodeDao.get("e1")?.playStatus)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `a player that's still connecting when its caller goes away is let go, and the next one works`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        val slow = FakePlayerHandle(this).apply { readyGate = CompletableDeferred() }
+        val leaving = launch { controller.attach { slow } }
+        runCurrent()
+        leaving.cancel()
+        runCurrent()
+        assertTrue(slow.released)
+
+        val good = FakePlayerHandle(this)
+        assertTrue(controller.attach { good })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        assertTrue(good.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `resetting for a new account forgets the last one's error and place`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        handle.positionMs.value = 600_000L
+        handle.error.value = LightAudioError(LightAudioErrorKind.Source, "IO_NETWORK", 0)
+        runCurrent()
+
+        controller.reset()
+        runCurrent()
+
+        assertEquals(null, controller.error.value)
+        assertEquals(0L, controller.positionMs.value)
+        assertEquals(0L, controller.durationMs.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `two screens connecting at once share one player`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        var made = 0
+        val handle = FakePlayerHandle(this).apply { readyGate = CompletableDeferred() }
+        val first = async { controller.attach { made++; handle } }
+        val second = async { controller.attach { made++; handle } }
+        runCurrent()
+        handle.readyGate!!.complete(true)
+
+        assertTrue(first.await())
+        assertTrue(second.await())
+        assertEquals(1, made)
         controller.shutdownForTest()
     }
 

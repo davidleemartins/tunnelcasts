@@ -13,14 +13,15 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import io.ktor.http.parameters
 import java.io.IOException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Authorized calls to api.pocketcasts.com plus unauthenticated reads from
@@ -104,14 +105,14 @@ class PocketCastsSyncApi(
 
     /** One episode's show notes as HTML, or null when it has none. Needs no account. */
     internal suspend fun showNotes(episodeUuid: String): String? {
-        val response = guard { client.get("$cacheBase/mobile/episode/show_notes/$episodeUuid") }
+        val response = guard { client.get("$cacheBase/mobile/episode/show_notes/${episodeUuid.encodeURLPathPart()}") }
         if (response.status == HttpStatusCode.NotFound) return null
         if (!response.status.isSuccess()) throw SyncException.Server(response.status.value)
         return response.parse<ShowNotesResponseDto>().showNotes
     }
 
     internal suspend fun podcastCatalog(podcastUuid: String): CachePodcastResponseDto {
-        val response = guard { client.get("$cacheBase/mobile/podcast/full/$podcastUuid") }
+        val response = guard { client.get("$cacheBase/mobile/podcast/full/${podcastUuid.encodeURLPathPart()}") }
         if (!response.status.isSuccess()) {
             throw SyncException.Server(response.status.value)
         }

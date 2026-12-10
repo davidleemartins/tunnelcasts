@@ -32,6 +32,11 @@ class NetworkPolicy(private val source: ConnectionSource) {
     @Volatile
     private var streamingApproved = false
 
+    /** A new account hasn't said yes to anything yet. */
+    fun forgetStreamingApproval() {
+        streamingApproved = false
+    }
+
     fun allowsBackgroundWork(): Boolean = source.current() == Connection.UNMETERED
 
     fun allowsUserDownload(): Boolean = source.current() != Connection.OFFLINE

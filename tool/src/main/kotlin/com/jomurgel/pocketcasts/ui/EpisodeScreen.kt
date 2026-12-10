@@ -58,6 +58,8 @@ import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
 import com.thelightphone.sdk.ui.LightThemeTokens
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -128,8 +130,18 @@ class EpisodeViewModel(
 
     private val _status = MutableStateFlow<String?>(null)
 
-    /** What the last tap did, when it isn't visible otherwise. */
+    /** What the last tap did, when it isn't visible otherwise. It goes after a few seconds. */
     val status = _status.asStateFlow()
+    private var statusJob: Job? = null
+
+    private fun say(message: String) {
+        statusJob?.cancel()
+        _status.value = message
+        statusJob = viewModelScope.launch {
+            delay(STATUS_SHOWN_MS)
+            _status.value = null
+        }
+    }
 
     /** UP NEXT adds the episode to the end of the queue, or takes it out. The one playing stays put. */
     fun toggleQueued() {
@@ -149,7 +161,7 @@ class EpisodeViewModel(
         val current = episode.value ?: return
         viewModelScope.launch {
             upNextQueue.playNext(current.toQueueItem())
-            _status.value = "Playing next"
+            say("Playing next")
             upNextQueue.sync()
         }
     }
@@ -410,3 +422,5 @@ private fun NoteBlock.annotated(): AnnotatedString = buildAnnotatedString {
         withStyle(style) { append(span.text) }
     }
 }
+
+private const val STATUS_SHOWN_MS = 3_000L

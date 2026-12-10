@@ -47,6 +47,11 @@ class LibraryRepository(
     private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
     /** Cleans up what a show keeps outside the database once it's gone. */
     private val onShowRemoved: suspend (podcastUuid: String) -> Unit = {},
+    /**
+     * Whether the connection is unmetered. Every show's whole catalog can run
+     * to many MB, so that fallback waits for Wi-Fi.
+     */
+    private val unmetered: () -> Boolean = { true },
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
@@ -164,13 +169,19 @@ class LibraryRepository(
         // changes in the overlap are applied twice, which is harmless.
         val watermark = syncMetaDao.get(KEY_EPISODE_WATERMARK)?.toLongOrNull()
 
+        // With "what's new" unanswered, every known show would need its whole
+        // catalog. On mobile data they keep what's saved, and the next refresh asks again.
+        val keepSaved = updates == null && !unmetered()
+
         // A single podcast failing shouldn't sink the whole refresh; remember
         // the failure, keep going.
         var failures = 0
         subscriptions.forEach { podcast ->
             val isNew = podcast.uuid !in known
             val fresh = updates?.get(podcast.uuid)
-            if (isNew || updates == null || fresh?.complete == false) {
+            if (!isNew && keepSaved) {
+                podcastDao.updateSubscription(podcast.uuid, podcast.title, podcast.author, timestamp, podcast.dateAddedMs)
+            } else if (isNew || updates == null || fresh?.complete == false) {
                 val episodes = try {
                     backend.fetchEpisodes(podcast.uuid)
                 } catch (error: SyncException) {
@@ -232,6 +243,7 @@ class LibraryRepository(
 
         _refreshState.value = when {
             failures > 0 -> RefreshState.Failed("$failures show(s) failed to refresh")
+            keepSaved -> RefreshState.Failed("Couldn't check for new episodes. Showing saved library.")
             changesFailed -> RefreshState.Failed("Played and archived changes didn't sync. Try again.")
             else -> RefreshState.Idle
         }

@@ -75,8 +75,9 @@ class SignInViewModel(private val authRepository: AuthRepository) : LightViewMod
         _state.value = current.copy(busy = true, error = null)
         viewModelScope.launch {
             when (val result = authRepository.signIn(current.email, current.password)) {
+                // Signed in, the password has done its job; it doesn't stay in memory.
                 is SignInResult.Success ->
-                    _state.value = _state.value.copy(busy = false, done = true)
+                    _state.value = _state.value.copy(busy = false, done = true, password = "")
                 is SignInResult.Failure ->
                     _state.value = _state.value.copy(busy = false, error = result.error.toUserMessage())
             }

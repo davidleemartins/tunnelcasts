@@ -8,16 +8,24 @@ import com.jomurgel.pocketcasts.data.db.PendingProgressDao
 import com.jomurgel.pocketcasts.data.db.PendingProgressEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.sync.SyncException
+import java.util.concurrent.atomic.AtomicLong
 
 private const val BATCH_SIZE = 500
 
-/** An episode is "played" when within this many seconds of its end. */
+/**
+ * An episode is "played" when within this many seconds of its end, or a tenth
+ * of its length for one shorter than five minutes, so a 20-second trailer
+ * isn't finished the moment it starts.
+ */
 const val COMPLETE_THRESHOLD_SEC = 30L
 
-fun progressStatus(positionSec: Long, durationSec: Long): Int = when {
-    durationSec > 0 && positionSec >= (durationSec - COMPLETE_THRESHOLD_SEC) -> PlayStatus.COMPLETE
-    positionSec > 0 -> PlayStatus.IN_PROGRESS
-    else -> PlayStatus.UNPLAYED
+fun progressStatus(positionSec: Long, durationSec: Long): Int {
+    val threshold = minOf(COMPLETE_THRESHOLD_SEC, durationSec / 10)
+    return when {
+        positionSec <= 0 -> PlayStatus.UNPLAYED
+        durationSec > 0 && positionSec >= durationSec - threshold -> PlayStatus.COMPLETE
+        else -> PlayStatus.IN_PROGRESS
+    }
 }
 
 /**
@@ -54,7 +62,7 @@ class ProgressRepository(
      */
     suspend fun recordAllCompleted(episodes: List<EpisodeEntity>) {
         if (episodes.isEmpty()) return
-        val timestamp = now()
+        val timestamp = nextStamp()
         // Kept under SQLite's oldest limit on bound values in one statement.
         episodes.chunked(BATCH_SIZE).forEach { batch ->
             episodeDao.markCompleted(batch.map { it.uuid }, timestamp)
@@ -79,6 +87,18 @@ class ProgressRepository(
         write(episodeUuid, podcastUuid, 0, durationSec, PlayStatus.UNPLAYED)
     }
 
+    /**
+     * The last outbox stamp handed out. Each is later than the one before,
+     * even within a millisecond: drain deletes a row only if its stamp is the
+     * one it pushed, and a tie would delete the newer position unsent.
+     */
+    private val lastStamp = AtomicLong(0)
+
+    private fun nextStamp(): Long {
+        val time = now()
+        return lastStamp.updateAndGet { previous -> maxOf(time, previous + 1) }
+    }
+
     private suspend fun write(
         episodeUuid: String,
         podcastUuid: String,
@@ -87,7 +107,7 @@ class ProgressRepository(
         status: Int,
         schedule: Boolean = true,
     ) {
-        val timestamp = now()
+        val timestamp = nextStamp()
         episodeDao.updateLocalProgress(episodeUuid, positionSec, status, timestamp)
         pendingProgressDao.upsert(
             PendingProgressEntity(

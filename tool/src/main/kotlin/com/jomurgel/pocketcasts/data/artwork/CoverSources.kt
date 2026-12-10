@@ -3,12 +3,14 @@ package com.jomurgel.pocketcasts.data.artwork
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.core.graphics.scale
+import com.jomurgel.pocketcasts.data.fileStem
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLPathPart
 import io.ktor.http.isSuccess
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -23,7 +25,7 @@ class HttpCoverFetcher(
 
     override suspend fun fetch(podcastUuid: String, etag: String?): CoverResponse {
         val response = try {
-            client.get("$baseUrl/$podcastUuid.webp") {
+            client.get("$baseUrl/${podcastUuid.encodeURLPathPart()}.webp") {
                 etag?.let { header(HttpHeaders.IfNoneMatch, it) }
             }
         } catch (cancelled: CancellationException) {
@@ -46,7 +48,7 @@ class HttpCoverFetcher(
  */
 class FileCoverFiles(private val dir: File) : CoverFiles {
 
-    private fun file(podcastUuid: String, suffix: String) = File(dir, "$podcastUuid-$suffix")
+    private fun file(podcastUuid: String, suffix: String) = File(dir, "${podcastUuid.fileStem()}-$suffix")
 
     // No extension on the converted sizes: they're PNG or WebP by cover, and the decoder reads either.
     override fun has(podcastUuid: String) = file(podcastUuid, "${CoverSize.SMALL.px}").exists()

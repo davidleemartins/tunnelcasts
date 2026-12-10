@@ -551,6 +551,23 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `on mobile data, a failed new-episode call keeps the saved catalogs instead of fetching them all`() = runTest {
+        seed(stored("old1", "p1"), stored("old2", "p2"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = twoShows(mapOf("p1" to listOf(remoteEpisode("n1", "p1")))).apply {
+            newEpisodesError = SyncException.Network(java.io.IOException("down"))
+        }
+        val repository = LibraryRepository(
+            backend, podcastDao, episodeDao, syncMeta, now = { now }, unmetered = { false },
+        )
+        repository.refresh()
+
+        assertEquals(emptyList(), backend.episodeRequests)
+        assertEquals("old1", episodeDao.get("old1")?.uuid)
+        assertIs<RefreshState.Failed>(repository.refreshState.value)
+    }
+
+    @Test
     fun `a failed change pull keeps the old watermark and says so`() = runTest {
         seed(stored("old1", "p1"))
         syncMeta.put(SyncMetaEntity(watermarkKey, "4242"))
