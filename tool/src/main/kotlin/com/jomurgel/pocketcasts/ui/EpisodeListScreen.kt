@@ -270,6 +270,7 @@ fun EpisodeRow(episode: EpisodeEntity, onClick: () -> Unit) {
             variant = LightTextVariant.Detail,
             lighten = true,
         )
+        TunnelAdMark(episode) // Tunnelcasts
     }
 }
 

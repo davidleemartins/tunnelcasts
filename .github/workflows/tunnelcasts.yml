@@ -128,7 +128,9 @@ jobs:
         run: |
           export JAVA_OPTS="-Djavax.net.ssl.trustStore=$WORK/truststore.p12 -Djavax.net.ssl.trustStorePassword=testtrust -Djavax.net.ssl.trustStoreType=PKCS12"
           ci/wg-harness/build/install/wg-harness/bin/wg-harness fetch --conf "$WORK/client.conf" \
-            --url http://files.tunnel.test:8080/redirect/blob.bin --out "$WORK/out2.bin" --sha256 "$(cat "$WORK/blob.sha256")"
+            --url http://files.tunnel.test:8080/redirect/blob.bin --out "$WORK/out2.bin" --sha256 "$(cat "$WORK/blob.sha256")" | tee "$WORK/redirect.txt"
+          # The ad check reads this chain, final address first.
+          grep -Fx "ADDRESSES https://files.tunnel.test:8443/blob.bin <- http://files.tunnel.test:8080/redirect/blob.bin" "$WORK/redirect.txt"
 
       - name: Cancel in the middle of a download
         run: |

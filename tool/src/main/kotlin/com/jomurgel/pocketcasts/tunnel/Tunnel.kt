@@ -33,7 +33,8 @@ object Tunnel {
     /**
      * Downloads [url] through the tunnel into [outFile], replacing it.
      * [onProgress] gets bytes so far and the total, if the server sent one.
-     * Returns the number of bytes written.
+     * [onAddresses] gets the addresses the download went through, the final one
+     * (after redirects) first. Returns the number of bytes written.
      */
     suspend fun fetch(
         config: WgConfig,
@@ -41,11 +42,13 @@ object Tunnel {
         outFile: File,
         log: (String) -> Unit = {},
         userAgent: String? = null,
+        onAddresses: (List<String>) -> Unit = {},
         onProgress: (downloaded: Long, total: Long?) -> Unit = { _, _ -> },
     ): Long = withSession(config, log) { session ->
         val request = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
         session.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw TunnelHttpException(response.code)
+            onAddresses(generateSequence(response) { it.priorResponse }.map { it.request.url.toString() }.toList())
             val body = response.body
             val total = body.contentLength().takeIf { it >= 0 }
             var written = 0L

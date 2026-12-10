@@ -25,9 +25,16 @@ class TunnelDownloader(
     /** Saves the message for an episode's failed download, or clears it with null. */
     private val recordFailure: suspend (episodeUuid: String, message: String?) -> Unit,
     private val userAgent: String? = null,
-    private val fetch: suspend (WgConfig, String, File, String?, (Long, Long?) -> Unit) -> Long =
-        { config, url, out, agent, progress -> Tunnel.fetch(config, url, out, userAgent = agent, onProgress = progress) },
+    /** Runs after each finished tunnel download. Null leaves it out. */
+    private val adCheck: AdCheck? = null,
+    private val fetch: suspend (WgConfig, String, File, String?, (List<String>) -> Unit, (Long, Long?) -> Unit) -> Long =
+        { config, url, out, agent, addresses, progress ->
+            Tunnel.fetch(config, url, out, userAgent = agent, onAddresses = addresses, onProgress = progress)
+        },
 ) {
+    /** Where each finished tunnel download came from, final address first, until [afterDownload] takes it. */
+    private val addresses = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
     /**
      * False if the show downloads directly. Otherwise downloads [url] into [outFile] through the
      * tunnel and returns true, or throws [TunnelDownloadException]. [onPercent] gets the progress
@@ -40,6 +47,7 @@ class TunnelDownloader(
         outFile: File,
         onPercent: suspend (Int) -> Unit = {},
     ): Boolean {
+        forgetAdCheck(episodeUuid)
         val tunneled = try {
             isTunneled(podcastUuid)
         } catch (e: CancellationException) {
@@ -60,11 +68,14 @@ class TunnelDownloader(
             fail(episodeUuid, "Tunnel download failed: the stored tunnel config couldn't be opened.", e)
         } ?: fail(episodeUuid, NO_CONFIG)
 
+        addresses.remove(episodeUuid)
         try {
-            fetchWithProgress(config, url, outFile, onPercent)
+            fetchWithProgress(config, url, outFile, onPercent) { addresses[episodeUuid] = it }
         } catch (e: CancellationException) {
+            addresses.remove(episodeUuid)
             throw e
         } catch (e: Exception) {
+            addresses.remove(episodeUuid)
             fail(episodeUuid, describe(e), e)
         } finally {
             config.wipe()
@@ -72,13 +83,51 @@ class TunnelDownloader(
         return true
     }
 
-    private suspend fun fetchWithProgress(config: WgConfig, url: String, outFile: File, onPercent: suspend (Int) -> Unit) =
+    /**
+     * Called once a download is saved as [file]. For an episode this downloader just fetched
+     * through the tunnel, runs the ad check. Never throws, so a failed check can't fail the
+     * download it follows.
+     */
+    suspend fun afterDownload(episodeUuid: String, file: File) {
+        val chain = addresses.remove(episodeUuid) ?: return
+        val check = adCheck ?: return
+        try {
+            check.run(episodeUuid, chain, file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // AdCheck records its own outcome; anything that escapes it is dropped here.
+        }
+    }
+
+    /**
+     * A new download replaces the old file, so the old ad check no longer applies to it. This runs
+     * for every download, tunneled or not, so a show that's moved out of the tunnel and back
+     * never shows a mark for a file it doesn't describe.
+     */
+    private suspend fun forgetAdCheck(episodeUuid: String) {
+        try {
+            adCheck?.clear(episodeUuid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Only a stale note on the episode screen is at stake; the download goes ahead.
+        }
+    }
+
+    private suspend fun fetchWithProgress(
+        config: WgConfig,
+        url: String,
+        outFile: File,
+        onPercent: suspend (Int) -> Unit,
+        onAddresses: (List<String>) -> Unit,
+    ) =
         coroutineScope {
             // The tunnel reports progress on its own thread; hand it over to the caller here.
             val percent = MutableStateFlow(0)
             val reporter = launch { percent.collectLatest { if (it > 0) onPercent(it) } }
             try {
-                fetch(config, url, outFile, userAgent) { done, total ->
+                fetch(config, url, outFile, userAgent, onAddresses) { done, total ->
                     if (total != null && total > 0) {
                         val step = ((done * 100 / total).toInt() / 5) * 5
                         if (step > percent.value) percent.value = step

@@ -180,6 +180,7 @@ class DownloadManager(
             }
             if (!part.renameTo(destination)) throw IOException("rename failed")
             episodeDao.updateDownloadState(uuid, DownloadState.DONE, 100, destination.absolutePath)
+            tunnel?.afterDownload(uuid, destination) // Tunnelcasts: the ad check, for tunnel downloads only
         } catch (error: CancellationException) {
             // Abandoned or shutting down: whoever cancelled resets the row,
             // and failing that the next start does.
