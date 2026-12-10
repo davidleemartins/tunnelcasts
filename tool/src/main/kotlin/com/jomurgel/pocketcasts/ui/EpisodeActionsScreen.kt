@@ -216,6 +216,7 @@ class EpisodeActionsScreen(
                         lighten = true,
                         modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
                     )
+                    TunnelEpisodeNote(com.jomurgel.pocketcasts.TunnelcastsGraph.tunnelShows(lightContext), current) // Tunnelcasts
 
                     queued?.let {
                         LightText(

@@ -33,6 +33,8 @@ class DownloadManager(
     private val downloadsDir: File,
     private val isOnline: suspend () -> Boolean,
     private val scope: CoroutineScope,
+    // Tunnelcasts: takes the downloads of shows set to "Download through tunnel". Null in Slowcast's own tests.
+    private val tunnel: com.jomurgel.pocketcasts.tunnel.TunnelDownloader? = null,
 ) {
     // Two stages so an episode shows as queued straight away, even while an
     // earlier download is still in flight.
@@ -139,7 +141,11 @@ class DownloadManager(
         val part = File(downloadsDir, "$uuid.part")
         val destination = File(downloadsDir, "$uuid.mp3")
         try {
-            client.prepareGet(episode.audioUrl) {
+            // Tunnelcasts: a tunnel show either downloads through the tunnel or fails here, never directly.
+            val tunneled = tunnel?.downloadIfTunneled(uuid, episode.podcastUuid, episode.audioUrl, part) { percent ->
+                episodeDao.updateDownloadState(uuid, DownloadState.DOWNLOADING, percent, null)
+            } ?: false
+            if (!tunneled) client.prepareGet(episode.audioUrl) {
                 // The client's request timeout covers the whole call, body included,
                 // and an episode takes minutes on a phone connection. Bound the gap
                 // between reads instead so a stalled transfer still fails.
