@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class HomeViewModel(
@@ -123,6 +124,8 @@ class HomeViewModel(
     /** Re-sync the queue whenever Home comes back on screen (throttled). */
     override fun onScreenShow(screen: com.thelightphone.sdk.SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
+        // A tunnel config uploaded through Tool Manager is read and deleted as soon as the tool is open.
+        viewModelScope.launch(Dispatchers.IO) { AppGraph.importTunnelUploadIfRunning() }
         val now = System.currentTimeMillis()
         if (now - lastQueueSyncMs < 30_000) return
         lastQueueSyncMs = now
@@ -170,6 +173,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         // Touch the download manager at startup: its init recovers
         // interrupted downloads and sweeps orphaned files.
         AppGraph.downloadManager(lightContext)
+        AppGraph.tunnelConfigStore(lightContext)
         return HomeViewModel(
             AppGraph.authRepository(lightContext),
             AppGraph.libraryRepository(lightContext),

@@ -4,7 +4,7 @@ Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it 
 
 I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
 
-Status: **Phase 2** (the tunnel can download a file over HTTPS and is tested against a real WireGuard server in CI; nothing on the phone uses it yet).
+Status: **Phase 3** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again; that's tested on the Android emulator in CI, not on a Light Phone III yet; no show downloads through the tunnel yet).
 
 ## What needs protecting
 
@@ -15,7 +15,7 @@ A WireGuard `.conf` from a VPN provider has two secrets in it:
 
 The rest of the file (the server's public key, the endpoint hostname and port, the tunnel address, the DNS server) isn't secret, but don't post it in issues, logs or screenshots either, because it says which server and account slot is in use.
 
-Your Pocket Casts password and tokens are a separate thing. Slowcast already keeps them in the tool's private storage. Tunnelcasts never sends them, or any Pocket Casts traffic, through the tunnel.
+My Pocket Casts password and tokens are a separate thing. Slowcast already keeps them in the tool's private storage. Tunnelcasts never sends them, or any Pocket Casts traffic, through the tunnel.
 
 ## Where the config lives at each step
 
@@ -23,10 +23,10 @@ Your Pocket Casts password and tokens are a separate thing. Slowcast already kee
 | --- | --- | --- |
 | On your computer | The WireGuard config file you download from the VPN provider | Your computer's own login and disk encryption. Delete it after uploading. |
 | Uploading to the phone | Tool Manager in your computer's browser, over Wi-Fi (or USB if your LightOS build offers it) | Tool Manager signs every request with the key in its URL, and uses HTTPS. See the gaps below about that HTTPS. |
-| In the upload folder | `files/shared/<folder>` inside the tool, the only part Tool Manager can see | **Planned (Phase 3):** the tool reads it as soon as it lands and deletes it, so it only sits there for a moment. |
-| Stored by the tool | The tool's private storage, outside `files/shared` | **Planned (Phase 3):** encrypted with an AES key that lives in the Android Keystore and can't be read out of the phone. Not in Light's backups. |
+| In the upload folder | `files/shared/tunnel-config` inside the tool, shown in Tool Manager as "Tunnel config". It's the only part of the tool Tool Manager can see. | The tool reads it, checks it, stores it encrypted and deletes the uploaded file. That happens when Tunnelcasts opens, when you open the Tunnel screen or tap "Check for upload" there, when you press "Load config" in Tool Manager, or right away if the tool is already running when the upload lands. If you upload while the tool is closed and don't do any of those, the file waits in the folder until you do. |
+| Stored by the tool | `files/tunnel/config.tcc` in the tool's private storage, outside `files/shared` | Encrypted with AES-256-GCM. The key is `tunnelcasts-tunnel-config` in the Android Keystore and can't be read out of the phone. Not in Light's backups. |
 
-I'll fill in the exact folder name and the code that does each step when they're built.
+Only one config is kept. A new upload replaces the old one.
 
 ## What the code does to protect it
 
@@ -44,12 +44,16 @@ All of the tunnel code is in `tool/src/main/kotlin/com/jomurgel/pocketcasts/tunn
 - **Stopping a download closes the tunnel.** `Tunnel.withSession`: cancelling the download closes its sockets, the WireGuard session and wipes the keys it held. CI checks that it stops within a moment.
 - **Nothing in the logs.** The tunnel's log lines are counts, timings and exception class names. No key, packet contents or exception message goes in a log line.
 
+- **The upload is read, checked, encrypted and deleted.** `TunnelConfigStore.kt`, `TunnelConfigStore.importWaiting` reads every file in the upload folder (at most 16 KB each), parses it with `WgConfigParser`, and deletes each file whether it was good or not. If more than one is waiting, the last good one wins. A bad file is rejected with the parser's error, which never contains a value from the file. If the upload can't be deleted, the tool says so on the Tunnel screen.
+- **The stored copy is encrypted with a Keystore key.** `TunnelConfigStorage.kt`, `AndroidKeystoreConfigKey` makes a 256-bit AES key in the Android Keystore for GCM only, with random IVs enforced by the Keystore. `TunnelConfigStore.importWaiting` (through `seal` and `writeAtomically`) writes `config.tcc` as a fresh IV plus the encrypted config, the upload time and the endpoint host, and authenticates a fixed label with it so a file from somewhere else won't be accepted. The file is written to a temporary name first and then renamed, so a crash can't leave half a config. If the Keystore fails, the config isn't stored any other way: the upload is still deleted and the screen says the Keystore failed.
+- **Not in Light's backups.** Light only backs up Tool Manager folders that a tool marks as backed up, and only inside `files/shared`. `ToolEntryPoint.kt`, `getToolManagerManifest` marks the "Tunnel config" folder `canBeBackedUp = false`, and the stored config is outside `files/shared`. A tool can't change Android's own backup setting, which belongs to LightOS. Even if Android's backup copied `config.tcc`, it's useless without the Keystore key, which never leaves the phone.
+- **The screen shows only what's safe.** `TunnelScreen.kt` shows whether a config is loaded, when it was uploaded and the endpoint host name. `TunnelConfigStore.summary` returns only those two things. Errors show an exception's class name, never its message.
+- **Test tunnel.** `TunnelViewModel.testTunnel` decrypts the config, asks ipinfo.io through the tunnel for the country, city and IP, and wipes the decrypted config afterwards.
+- **Remove config.** `TunnelConfigStore.remove` deletes `config.tcc`, its temporary file, any waiting upload and the Keystore key. It takes two taps on the Tunnel screen. CI checks that putting the old encrypted file back afterwards doesn't bring the config back, because its key is gone.
+- **Nothing in the logs.** The import job's messages say what happened ("Config loaded", "Rejected: …"), never what was in the file.
+
 Still to come:
 
-- Import from the upload folder, encrypt with a Keystore AES key, then delete the uploaded file. (Phase 3)
-- Never opt the upload folder or the stored config into Light's backups. (Phase 3)
-- Show only whether a config is loaded, when it was uploaded and the endpoint hostname. Never the keys. (Phase 3)
-- A "Remove config" action that deletes the stored config and its Keystore key. (Phase 3)
 - Fail closed: a show set to use the tunnel never quietly downloads over the normal connection instead. (Phase 4)
 
 ## What isn't protected
@@ -66,17 +70,18 @@ I'd rather know the gaps than pretend there aren't any.
 
 ## Uploading the config safely
 
-Not built yet. The plan, once Phase 3 is done:
+Built, but only tested on the emulator so far.
 
 1. Generate a WireGuard config on the VPN provider's site.
 2. Connect the phone by USB if your LightOS has the USB option for Tool Manager, otherwise use a Wi-Fi network you trust. Never public or shared Wi-Fi.
-3. Open Tool Manager, go to Tunnelcasts and upload the `.conf`.
-4. Check the Tunnel screen on the phone says a config is loaded and the uploaded file is gone.
-5. Delete the `.conf` from your computer.
+3. Open Tool Manager, go to Tunnelcasts, open "Tunnel config" and upload the `.conf`. Then press "Load config" (or just open Tunnelcasts on the phone).
+4. On the phone: Settings, Tunnel. It should say "Config loaded" with the upload time and server. In Tool Manager the "Tunnel config" folder should be empty again.
+5. Tap "Test tunnel" and check the country.
+6. Delete the `.conf` from your computer.
 
 ## Removing the config, and what to do if it leaks
 
-- On the phone: Tunnel screen, "Remove config". **Not built yet.** That deletes the stored config and its Keystore key. Uninstalling the tool also removes both.
+- On the phone: Settings, Tunnel, "Remove config", then tap again to confirm. That deletes the stored config, anything waiting in the upload folder and the Keystore key. Uninstalling the tool also removes all of them.
 - At the VPN provider: revoke or delete the key pair in the account's WireGuard settings. That's how you cut off a key you think leaked. Then generate a new config with a new key pair and upload that.
 
 ## What's been tested
@@ -95,7 +100,12 @@ Not built yet. The plan, once Phase 3 is done:
 | Cancel in the middle of a download | CI (`wireguard` job) | Passes (stopped 9 ms after the cancel, at about 5 MB) |
 | HTTPS refuses an unknown certificate and a wrong host name | CI (`wireguard` job) | Passes (unknown certificate fails with PKIX, wrong host name fails with SSLPeerUnverifiedException) |
 | ipinfo.io probe through a real peer | CI (`wireguard` job) | Passes (ipinfo.io answered through the peer) |
-| Keystore encryption, import deletes the uploaded file, nothing in logs, Remove config leaves nothing | Emulator in CI | Not built yet |
+| Store: import, rejecting bad files, deleting uploads, wrong key, tampered file, Remove config | Unit tests (`TunnelConfigStoreTest`, with a stand-in key) | Passes |
+| Reading the ipinfo.io answer | Unit tests (`TunnelProbeTest`) | Passes |
+| Upload is deleted after import and the stored file holds no key | Emulator in CI (real Android Keystore) | Passes (upload gone within seconds; stored file 341 bytes, starts with the TCC1 header, no key in it raw or base64) |
+| Tunnel screen shows the config, Test tunnel shows country, city and IP | Emulator in CI | Passes (Config loaded, server host and upload time shown; Test tunnel showed country, city and IP through the throwaway peer) |
+| Remove config leaves nothing, and the old file can't be read back | Emulator in CI | Passes (no files left in either folder; the saved encrypted copy put back after removal didn't open) |
+| No key in the logs (base64, raw or hex) | Emulator in CI (whole logcat) | Passes (about 140 KB of logcat, no key as base64, raw or hex) |
 | Keystore works on LightOS | A real Light Phone III | Needs the real phone |
 | Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
 | Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |

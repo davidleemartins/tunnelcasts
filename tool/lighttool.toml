@@ -4,7 +4,7 @@ label = "Tunnelcasts"
 versionCode = 3
 versionName = "0.2.1"
 permissions = ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"]
-capabilities = ["detached-audio"]
+capabilities = ["detached-audio", "tool-manager-provider"]
 # orientation lock omitted on purpose: stock AOSP letterboxes fixed-orientation
 # apps to 4:3 on the LP3's squarish display (config_fixedOrientationLetterboxAspectRatio),
 # which clips the UI on the LightOS emulator. The LP3 display is portrait-fixed anyway.

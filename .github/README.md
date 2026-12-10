@@ -6,11 +6,13 @@ Why: certain podcasts have different ads depending on location. With Tunnelcasts
 
 It works with any VPN provider that gives you a standard WireGuard `.conf` file. The tunnel is written in Kotlin inside `tool/`, using only libraries Light's SDK allows, so it builds under the same rules as any other Light tool. It installs as its own tool (`com.davidleemartins.tunnelcasts`), next to Slowcast rather than replacing it.
 
-Status: in progress, and not ready for everyday use yet. The tunnel works and downloads over HTTPS in CI. Loading the config on the phone is being built now, and nothing has been tested on a real Light Phone III yet. I'll add install steps once there's a build worth installing.
+Status: in progress, and not ready for everyday use yet. The tunnel works and downloads over HTTPS in CI, and loading, testing and removing the config works on the Android emulator in CI. Nothing has been tested on a real Light Phone III yet, and no show downloads through the tunnel yet. I'll add install steps once there's a build worth installing.
 
 The WireGuard config holds the private key for your VPN account, so how it gets onto the phone and how it's stored matters. [SECURITY.md](../SECURITY.md) covers all of that, including what isn't protected. Please read it before you load a config.
 
-Upstream Slowcast changes come in as pull requests in this repo and are read before they merge. Issues and pull requests are welcome. Never paste a config, a key or a log that contains one into an issue.
+Upstream Slowcast changes come in as pull requests in this repo and are read before they merge. Never post a config, a key or a log that contains one anywhere public.
+
+A note on AI: the Tunnelcasts parts of this repo (the WireGuard tunnel, the Tunnel screen, the CI and these docs) were written by Claude, Anthropic's AI model, through Claude Code. I wrote the spec, made the decisions and set the rules it had to follow, and every change has to pass the tests in CI before it merges. Slowcast itself is jomurgel's work. If you'd rather not run AI-written code, it's better to know that up front.
 
 ---
 
