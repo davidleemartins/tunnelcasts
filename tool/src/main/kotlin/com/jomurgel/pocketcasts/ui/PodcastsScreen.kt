@@ -213,6 +213,8 @@ class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<Podca
     ) {
         val rows = remember(podcasts, columns) { podcasts.chunked(columns) }
         SlowList(state = viewModel.listState, typicalRowPx = if (large) 564 else 246, modifier = Modifier.weight(1f)) {
+            // Room for the first row's rings, which sit outside the covers, inside the list's edge.
+            item(key = "top") { Spacer(Modifier.height(4.lp3Dp())) }
             items(rows, key = { row -> row.first().uuid }) { row ->
                 Row(
                     modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), bottom = (if (large) 32 else 24).lp3Dp()),
