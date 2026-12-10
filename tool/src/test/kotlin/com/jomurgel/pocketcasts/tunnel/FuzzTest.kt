@@ -117,8 +117,10 @@ class FuzzTest {
         // One download per 2,000 rounds, each with its own seed, up to ten. A forged segment
         // can legitimately end a download early: one longer than the segment it copies puts
         // its extra bytes into the stream, and after that the two sides no longer agree.
-        // (Inside the tunnel only the VPN server could send one, and TLS would catch the
-        // damage.) So a download may stop early, and more seeds run until enough went in.
+        // A forged reset at exactly the next expected byte ends it too, as it should. (Inside
+        // the tunnel only the VPN server could send either, and TLS would catch the damage.)
+        // So a download may stop early, even before any data, and more seeds run until
+        // enough went in. What may never happen is the stack throwing.
         val planned = (rounds / 2_000).coerceIn(1, 10)
         var total = 0L
         var seed = 0
@@ -186,7 +188,6 @@ class FuzzTest {
             toClient.close()
         }
         if (errors.isNotEmpty()) fail("TCP threw ${errors.first()::class.simpleName} on a mangled segment", errors.first())
-        assertTrue(got > 0, "the download got somewhere ($ended)")
         println("tcp fuzz seed $seed: ${injected.get()} mangled segments, $got of $bytes bytes, $ended")
         return injected.get()
     }
