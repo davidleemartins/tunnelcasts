@@ -514,9 +514,6 @@ internal fun formatClock(ms: Long): String {
     }
 }
 
-internal fun formatSpeed(speed: Float): String =
-    if (speed == speed.toLong().toFloat()) "${speed.toLong()}x" else "${speed}x"
-
 private const val CLEAR_CONFIRM_MS = 3_000L
 
 /** The player only knows the length once the audio loads; until then, the listed one. */

@@ -282,6 +282,36 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `starting an episode uses the default speed, and the speed button doesn't change the default`() = runTest {
+        val handle = FakePlayerHandle(this)
+        var defaultSpeed = 1.2f
+        val controller = PlaybackController(
+            this,
+            progressRepo(),
+            queue,
+            episodeLookup = { episodeDao.get(it) },
+            defaultSpeed = { defaultSpeed },
+        )
+
+        controller.playNow(episode(), "Show One") { handle }
+        runCurrent()
+        assertEquals(1.2f, controller.speed.value)
+        assertEquals(1.2f, handle.speed)
+
+        controller.cycleSpeed()
+        assertEquals(1.5f, handle.speed)
+        assertEquals(1.2f, defaultSpeed)
+
+        // The next episode started goes back to the default, whatever it is now.
+        defaultSpeed = 1.8f
+        controller.play(episode(uuid = "e2"), "Show One")
+        runCurrent()
+        assertEquals(1.8f, controller.speed.value)
+        assertEquals(1.8f, handle.speed)
+        controller.shutdownForTest()
+    }
+
+    @Test
     fun `play now leaves the episode that's already playing alone`() = runTest {
         val handle = FakePlayerHandle(this)
         val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })

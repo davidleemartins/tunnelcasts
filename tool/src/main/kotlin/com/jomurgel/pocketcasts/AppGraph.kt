@@ -18,12 +18,14 @@ import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.sync.PocketCastsSyncBackend
 import com.jomurgel.pocketcasts.playback.PlaybackController
+import com.jomurgel.pocketcasts.ui.MiniPlayerModel
 import com.thelightphone.sdk.LightWork
 import com.thelightphone.sdk.SealedLightContext
 import com.thelightphone.sdk.buildDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -58,6 +60,9 @@ object AppGraph {
 
     @Volatile
     private var network: NetworkPolicy? = null
+
+    @Volatile
+    private var miniPlayerModel: MiniPlayerModel? = null
 
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
@@ -144,7 +149,19 @@ object AppGraph {
                 upNextQueue = upNextQueue(context),
                 episodeLookup = { uuid -> db(context).episodeDao().get(uuid) },
                 podcastTitleLookup = { uuid -> db(context).podcastDao().get(uuid)?.title ?: "" },
+                defaultSpeed = { libraryPrefs(context).defaultSpeed.first() },
             ).also { playback = it }
+        }
+    }
+
+    fun miniPlayer(context: SealedLightContext): MiniPlayerModel {
+        return miniPlayerModel ?: synchronized(this) {
+            miniPlayerModel ?: MiniPlayerModel(
+                controller = playbackController(context),
+                upNextQueue = upNextQueue(context),
+                library = libraryRepository(context),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            ).also { miniPlayerModel = it }
         }
     }
 

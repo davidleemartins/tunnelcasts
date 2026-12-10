@@ -18,6 +18,7 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -112,6 +113,21 @@ class LibraryRepositoryTest {
         assertEquals("Show One", podcastDao.get("p1")?.title)
         assertEquals(2, podcastDao.get("p1")?.episodeCount)
         assertEquals(2, episodeDao.store.value.size)
+    }
+
+    @Test
+    fun `a clean refresh records when it ran, and a failed one doesn't`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+        )
+        val repository = repo(backend, now = 7000L)
+        repository.refresh()
+        assertEquals(7000L, repository.refreshedAt.first())
+
+        backend.subscriptionsError = SyncException.Network(java.io.IOException("offline"))
+        repo(backend, now = 9000L).refresh()
+        assertEquals(7000L, repository.refreshedAt.first())
     }
 
     @Test

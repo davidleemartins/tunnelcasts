@@ -2,38 +2,23 @@ package com.jomurgel.pocketcasts.data
 
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
 
+/** Listed in the order the Sort and view menu shows them. Each runs in its natural direction. */
 enum class PodcastSort(
     val label: String,
-    /** Direction a field starts in when it's picked. */
     val defaultDescending: Boolean,
 ) {
-    NAME("NAME", defaultDescending = false),
-    RELEASED("RELEASED", defaultDescending = true),
-    ADDED("ADDED", defaultDescending = true),
+    RELEASED("Latest episode", defaultDescending = true),
+    NAME("Name A–Z", defaultDescending = false),
+    ADDED("Date added", defaultDescending = true),
 }
 
 data class PodcastOrder(
     val sort: PodcastSort = PodcastSort.NAME,
     val descending: Boolean = sort.defaultDescending,
-) {
-    /** The next field, starting in that field's natural direction. */
-    fun nextSort(): PodcastOrder {
-        val fields = PodcastSort.entries
-        val next = fields[(fields.indexOf(sort) + 1) % fields.size]
-        return PodcastOrder(next, next.defaultDescending)
-    }
-
-    fun toggled(): PodcastOrder = copy(descending = !descending)
-
-    /** Field and direction, shown as two separate tap targets on Home. */
-    fun labels(): Pair<String, String> = sort.label to when (sort) {
-        PodcastSort.NAME -> if (descending) "Z-A" else "A-Z"
-        PodcastSort.RELEASED, PodcastSort.ADDED -> if (descending) "NEWEST" else "OLDEST"
-    }
-}
+)
 
 /**
- * Home's podcast order. Unknown dates always sort last, whichever way the list
+ * The Podcasts screen's order. Unknown dates always sort last, whichever way the list
  * runs, and ties fall back to name and then uuid so the list never shuffles
  * between refreshes.
  */

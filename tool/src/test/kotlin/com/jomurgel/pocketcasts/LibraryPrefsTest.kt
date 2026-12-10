@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.jomurgel.pocketcasts.data.ArtworkMode
@@ -44,11 +45,23 @@ class LibraryPrefsTest {
     }
 
     @Test
-    fun `sort and direction changes persist`() = withPrefs { prefs, store ->
-        prefs.cyclePodcastSort()
-        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), prefs.podcastOrder.first())
-        prefs.togglePodcastDirection()
-        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = false), LibraryPrefs(store).podcastOrder.first())
+    fun `a picked sort persists in its natural direction`() = withPrefs { prefs, store ->
+        prefs.setPodcastSort(PodcastSort.RELEASED)
+        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), LibraryPrefs(store).podcastOrder.first())
+        prefs.setPodcastSort(PodcastSort.NAME)
+        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), prefs.podcastOrder.first())
+    }
+
+    @Test
+    fun `a direction saved by an older build is ignored, then dropped on the next pick`() = withPrefs { prefs, store ->
+        store.edit {
+            it[stringPreferencesKey("podcast_sort")] = "NAME"
+            it[booleanPreferencesKey("podcast_sort_desc")] = true
+        }
+        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), prefs.podcastOrder.first())
+
+        prefs.setPodcastSort(PodcastSort.ADDED)
+        assertEquals(setOf("podcast_sort"), store.data.first().asMap().keys.map { it.name }.toSet())
     }
 
     @Test
@@ -94,12 +107,12 @@ class LibraryPrefsTest {
         prefs.toggleShowArchived("kept")
         prefs.cycleEpisodeSort("gone")
         prefs.toggleShowArchived("gone")
-        prefs.cyclePodcastSort()
+        prefs.setPodcastSort(PodcastSort.RELEASED)
 
         prefs.pruneShows(keep = setOf("kept"))
 
         val keys = store.data.first().asMap().keys.map { it.name }.toSet()
-        assertEquals(setOf("show_archived:kept", "podcast_sort", "podcast_sort_desc"), keys)
+        assertEquals(setOf("show_archived:kept", "podcast_sort"), keys)
     }
 
     @Test

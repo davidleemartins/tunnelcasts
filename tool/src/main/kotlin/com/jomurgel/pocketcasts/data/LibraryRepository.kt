@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 sealed interface RefreshState {
@@ -46,6 +47,11 @@ class LibraryRepository(
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
+    val inProgressCount: Flow<Int> = episodeDao.observeInProgressCount()
+    val starred: Flow<List<EpisodeEntity>> = episodeDao.observeStarred()
+    val starredCount: Flow<Int> = episodeDao.observeStarredCount()
+
+    fun observeEpisodes(uuids: List<String>): Flow<List<EpisodeEntity>> = episodeDao.observeMany(uuids)
     val badgeStats: Flow<List<PodcastBadgeStats>> = episodeDao.observeBadgeStats()
 
     fun episodesFor(podcastUuid: String): Flow<List<EpisodeEntity>> =
@@ -76,6 +82,9 @@ class LibraryRepository(
     fun observeEpisode(uuid: String): Flow<EpisodeEntity?> = episodeDao.observe(uuid)
 
     suspend fun podcastTitle(uuid: String): String = podcastDao.get(uuid)?.title ?: ""
+
+    /** When a refresh last finished cleanly. Kept with the account, so sign-out clears it. */
+    val refreshedAt: Flow<Long?> = syncMetaDao.observe(KEY_REFRESHED_AT).map { it?.toLongOrNull() }
 
     private val _refreshState = MutableStateFlow<RefreshState>(RefreshState.Idle)
     val refreshState: StateFlow<RefreshState> = _refreshState.asStateFlow()
@@ -221,6 +230,9 @@ class LibraryRepository(
             changesFailed -> RefreshState.Failed("Played and archived changes didn't sync. Try again.")
             else -> RefreshState.Idle
         }
+        if (_refreshState.value == RefreshState.Idle) {
+            syncMetaDao.put(SyncMetaEntity(KEY_REFRESHED_AT, timestamp.toString()))
+        }
     }
 
     private suspend fun storeCatalog(podcast: RemotePodcast, episodes: List<RemoteEpisode>, timestamp: Long) {
@@ -263,4 +275,5 @@ private fun RemoteEpisode.toEntity() = EpisodeEntity(
 )
 
 private const val KEY_EPISODE_WATERMARK = "episode_changes_watermark"
+private const val KEY_REFRESHED_AT = "library_refreshed_at"
 private const val WATERMARK_MARGIN_MS = 10 * 60 * 1000L

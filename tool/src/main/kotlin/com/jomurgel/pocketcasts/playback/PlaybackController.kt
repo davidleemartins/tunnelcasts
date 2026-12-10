@@ -72,6 +72,8 @@ class PlaybackController(
     private val podcastTitleLookup: suspend (String) -> String = { "" },
     /** Monotonic, so the sleep timer ignores changes to the phone's clock. */
     private val elapsedNow: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The speed an episode starts at when the listener starts it. */
+    private val defaultSpeed: suspend () -> Float = { 1.0f },
 ) {
     private var handle: PlayerHandle? = null
     private var samplerJob: Job? = null
@@ -347,10 +349,14 @@ class PlaybackController(
         player.pause()
     }
 
+    /** This episode only; the default for the next one lives in Settings. */
     fun cycleSpeed() {
-        val next = SPEED_PRESETS[(SPEED_PRESETS.indexOf(_speed.value) + 1).mod(SPEED_PRESETS.size)]
-        _speed.value = next
-        handle?.speed = next
+        setSpeed(SPEED_PRESETS[(SPEED_PRESETS.indexOf(_speed.value) + 1).mod(SPEED_PRESETS.size)])
+    }
+
+    private fun setSpeed(speed: Float) {
+        _speed.value = speed
+        handle?.speed = speed
     }
 
     private suspend fun startQueuePlayback(resumePositionSec: Long, durationSec: Long) {
@@ -358,6 +364,9 @@ class PlaybackController(
         val queue = upNextQueue.queue.value
         if (queue.isEmpty()) return
         val startSec = resumePositionSec.takeIf { it > RESUME_MIN_POSITION_SEC } ?: 0
+        // Only here, where someone chose to start an episode: one that follows
+        // on by itself keeps whatever speed they've been listening at.
+        setSpeed(defaultSpeed())
         _isPreparing.value = true
         loadIntoPlayer(player, queue, startSec * 1000)
         player.play()

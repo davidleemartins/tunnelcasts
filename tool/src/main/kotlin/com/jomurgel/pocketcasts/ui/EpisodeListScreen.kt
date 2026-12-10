@@ -294,13 +294,3 @@ internal fun episodeDetailLine(episode: EpisodeEntity): String {
     }
     return "$date · $duration$progress$flags$downloaded"
 }
-
-internal fun formatDuration(totalSec: Long): String {
-    val hours = totalSec / 3600
-    val minutes = (totalSec % 3600) / 60
-    return when {
-        hours > 0 -> "${hours}h ${minutes}m"
-        minutes > 0 -> "${minutes}m"
-        else -> "${totalSec}s"
-    }
-}

@@ -1,0 +1,203 @@
+package com.jomurgel.pocketcasts.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewModelScope
+import com.jomurgel.pocketcasts.AppGraph
+import com.jomurgel.pocketcasts.data.BadgeMode
+import com.jomurgel.pocketcasts.data.LibraryPrefs
+import com.jomurgel.pocketcasts.data.LibraryRepository
+import com.jomurgel.pocketcasts.data.PodcastBadge
+import com.jomurgel.pocketcasts.data.PodcastOrder
+import com.jomurgel.pocketcasts.data.PodcastSort
+import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.podcastBadge
+import com.jomurgel.pocketcasts.data.sortPodcasts
+import com.jomurgel.pocketcasts.ui.components.BarAction
+import com.jomurgel.pocketcasts.ui.components.ChoiceRow
+import com.jomurgel.pocketcasts.ui.components.FullScreenPanel
+import com.jomurgel.pocketcasts.ui.components.NewDot
+import com.jomurgel.pocketcasts.ui.components.OverlayState
+import com.jomurgel.pocketcasts.ui.components.SectionLabel
+import com.jomurgel.pocketcasts.ui.components.SlowIcons
+import com.jomurgel.pocketcasts.ui.components.SlowList
+import com.jomurgel.pocketcasts.ui.components.TopBar
+import com.jomurgel.pocketcasts.ui.theme.SlowStyle
+import com.jomurgel.pocketcasts.ui.theme.SlowText
+import com.jomurgel.pocketcasts.ui.theme.lp3Dp
+import com.thelightphone.sdk.LightViewModel
+import com.thelightphone.sdk.SealedLightActivity
+import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** The panels the Podcasts screen can open over itself. */
+enum class PodcastsPanel { SORT_AND_VIEW }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PodcastsViewModel(
+    libraryRepository: LibraryRepository,
+    private val libraryPrefs: LibraryPrefs,
+) : LightViewModel<Unit>() {
+
+    /**
+     * Lives here rather than in the composition: the SDK drops a screen's
+     * composition while another screen covers it but keeps its view model, so
+     * this is what brings you back to the same spot.
+     */
+    val listState = LazyListState()
+
+    val panel = OverlayState<PodcastsPanel>()
+
+    override fun onBackPressed(): Boolean = panel.close()
+
+    val order: StateFlow<PodcastOrder> = libraryPrefs.podcastOrder
+        .stateIn(viewModelScope, SharingStarted.Lazily, PodcastOrder())
+
+    val podcasts: StateFlow<List<PodcastEntity>> =
+        combine(libraryRepository.podcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    /** Badge per podcast uuid; the stats query only runs while a badge is on. */
+    val badges: StateFlow<Map<String, PodcastBadge>> = libraryPrefs.badgeMode
+        .flatMapLatest { mode ->
+            if (mode == BadgeMode.OFF) {
+                flowOf(emptyMap())
+            } else {
+                libraryRepository.badgeStats.map { stats ->
+                    stats.mapNotNull { stat -> podcastBadge(mode, stat)?.let { stat.podcastUuid to it } }.toMap()
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+
+    fun pickSort(sort: PodcastSort) {
+        panel.close()
+        viewModelScope.launch { libraryPrefs.setPodcastSort(sort) }
+    }
+}
+
+class PodcastsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<PodcastsViewModel>(sealedActivity) {
+
+    override val viewModelClass: Class<PodcastsViewModel>
+        get() = PodcastsViewModel::class.java
+
+    override fun createViewModel() = PodcastsViewModel(
+        AppGraph.libraryRepository(lightContext),
+        AppGraph.libraryPrefs(lightContext),
+    )
+
+    @Composable
+    override fun Content() {
+        val order by viewModel.order.collectAsState()
+        val podcasts by viewModel.podcasts.collectAsState()
+        val badges by viewModel.badges.collectAsState()
+        val panel by viewModel.panel.open.collectAsState()
+
+        // The list keeps its first visible row anchored when the order changes,
+        // so a new order would open somewhere in the middle. Jump to the top
+        // when the sort changes here, but not on coming back from a show.
+        var shownSort by remember { mutableStateOf<PodcastSort?>(null) }
+        LaunchedEffect(order.sort) {
+            if (shownSort != null && shownSort != order.sort) viewModel.listState.scrollToItem(0)
+            shownSort = order.sort
+        }
+
+        Frame(
+            topBar = {
+                TopBar(
+                    title = "Podcasts",
+                    left = BarAction.Icon(SlowIcons.BACK, "Back") { goBack(null) },
+                    right = BarAction.Icon(SlowIcons.MORE, "Sort and view") {
+                        viewModel.panel.show(PodcastsPanel.SORT_AND_VIEW)
+                    },
+                )
+            },
+            overlay = {
+                if (panel == PodcastsPanel.SORT_AND_VIEW) SortAndViewPanel(order.sort)
+            },
+        ) {
+            SlowText(
+                text = podcastsSummary(order.sort, podcasts.size),
+                style = SlowStyle.LABEL,
+                secondary = true,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), bottom = 20.lp3Dp()),
+            )
+            SlowList(state = viewModel.listState, typicalRowPx = 176, modifier = Modifier.weight(1f)) {
+                items(podcasts, key = { it.uuid }) { podcast ->
+                    PodcastRow(podcast, badges[podcast.uuid]) {
+                        navigateTo(screenFactory = { EpisodeListScreen(it, podcast.uuid, podcast.title) })
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SortAndViewPanel(current: PodcastSort) {
+        FullScreenPanel(title = "Sort and view", onClose = { viewModel.panel.close() }) {
+            SectionLabel("SORT BY")
+            PodcastSort.entries.forEach { sort ->
+                ChoiceRow(label = sort.label, selected = sort == current, onClick = { viewModel.pickSort(sort) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun PodcastRow(podcast: PodcastEntity, badge: PodcastBadge?, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 144.lp3Dp())
+            .lightClickable(onClickLabel = "Open show", onClick = onClick)
+            .padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 16.lp3Dp(), bottom = 16.lp3Dp()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(32.lp3Dp()),
+    ) {
+        // The title gives up width to the badge, never the other way round.
+        Column(Modifier.weight(1f)) {
+            SlowText(podcast.title, SlowStyle.TITLE, maxLines = 2)
+            SlowText(
+                text = podcast.author.ifBlank { "${podcast.episodeCount} episodes" },
+                style = SlowStyle.META,
+                secondary = true,
+                maxLines = 1,
+            )
+        }
+        when (badge) {
+            is PodcastBadge.Count -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.lp3Dp()),
+            ) {
+                NewDot()
+                SlowText(badge.label, SlowStyle.COUNT, maxLines = 1)
+            }
+            PodcastBadge.Dot -> NewDot()
+            null -> Unit
+        }
+    }
+}

@@ -1,5 +1,6 @@
 package com.jomurgel.pocketcasts
 
+import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.NewestEpisode
@@ -102,12 +103,26 @@ class FakeEpisodeDao : EpisodeDao {
             }
         }
 
-    override fun observeInProgress(limit: Int): Flow<List<EpisodeEntity>> =
+    override fun observeInProgress(): Flow<List<EpisodeEntity>> =
         store.map { map ->
-            map.values.filter { it.playStatus == com.jomurgel.pocketcasts.data.db.PlayStatus.IN_PROGRESS }
+            map.values.filter { it.playStatus == PlayStatus.IN_PROGRESS && !it.isArchived }
                 .sortedByDescending { it.positionUpdatedAt }
-                .take(limit)
         }
+
+    override fun observeInProgressCount(): Flow<Int> = observeInProgress().map { it.size }
+
+    override fun observeStarred(): Flow<List<EpisodeEntity>> =
+        store.map { map -> map.values.filter { it.starred }.sortedByDescending { it.publishedAt } }
+
+    override fun observeStarredCount(): Flow<Int> = observeStarred().map { it.size }
+
+    override fun observeDownloaded(): Flow<List<EpisodeEntity>> =
+        store.map { map ->
+            map.values.filter { it.downloadState == DownloadState.DONE }.sortedByDescending { it.publishedAt }
+        }
+
+    override fun observeMany(uuids: List<String>): Flow<List<EpisodeEntity>> =
+        store.map { map -> uuids.mapNotNull { map[it] } }
 
     override suspend fun get(uuid: String): EpisodeEntity? = store.value[uuid]
 

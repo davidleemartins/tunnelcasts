@@ -84,11 +84,27 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE podcast_uuid = :podcastUuid ORDER BY published_at DESC")
     fun observeByPodcast(podcastUuid: String): Flow<List<EpisodeEntity>>
 
+    /** Started and not finished. Archived ones were put aside on purpose, so they stay out. */
     @Query(
-        "SELECT * FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} " +
-            "ORDER BY position_updated_at DESC LIMIT :limit",
+        "SELECT * FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} AND is_archived = 0 " +
+            "ORDER BY position_updated_at DESC",
     )
-    fun observeInProgress(limit: Int = 20): Flow<List<EpisodeEntity>>
+    fun observeInProgress(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT COUNT(*) FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} AND is_archived = 0")
+    fun observeInProgressCount(): Flow<Int>
+
+    @Query("SELECT * FROM episodes WHERE starred = 1 ORDER BY published_at DESC")
+    fun observeStarred(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT COUNT(*) FROM episodes WHERE starred = 1")
+    fun observeStarredCount(): Flow<Int>
+
+    @Query("SELECT * FROM episodes WHERE download_state = ${DownloadState.DONE} ORDER BY published_at DESC")
+    fun observeDownloaded(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT * FROM episodes WHERE uuid IN (:uuids)")
+    fun observeMany(uuids: List<String>): Flow<List<EpisodeEntity>>
 
     @Query("SELECT * FROM episodes WHERE uuid = :uuid")
     suspend fun get(uuid: String): EpisodeEntity?

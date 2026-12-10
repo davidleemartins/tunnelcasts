@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts.data
 
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
+import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
@@ -14,10 +15,17 @@ import java.io.File
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+data class Download(val episode: EpisodeEntity, val bytes: Long)
 
 /**
  * Serial episode downloader: one at a time (kind to the LP3 modem), streamed
@@ -95,6 +103,12 @@ class DownloadManager(
         episodeDao.downloadedEpisodes().forEach { delete(it.uuid) }
         sweepOrphans()
     }
+
+    /** Finished downloads, newest episode first, each with its size on disk. */
+    val downloads: Flow<List<Download>> = episodeDao.observeDownloaded()
+        .map { episodes -> episodes.map { Download(it, it.filePath?.let { path -> File(path).length() } ?: 0L) } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
 
     /** Total bytes on disk across downloaded episodes. */
     suspend fun storageBytes(): Long =

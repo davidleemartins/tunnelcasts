@@ -1,14 +1,15 @@
 package com.jomurgel.pocketcasts.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewModelScope
 import com.jomurgel.pocketcasts.AppGraph
@@ -22,28 +23,35 @@ import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.RefreshState
+import com.jomurgel.pocketcasts.data.StreamOnMetered
 import com.jomurgel.pocketcasts.data.UpNextQueue
-import com.thelightphone.sdk.LightScreen
+import com.jomurgel.pocketcasts.playback.SPEED_PRESETS
+import com.jomurgel.pocketcasts.ui.components.BarAction
+import com.jomurgel.pocketcasts.ui.components.RowEnd
+import com.jomurgel.pocketcasts.ui.components.SectionLabel
+import com.jomurgel.pocketcasts.ui.components.SettingsRow
+import com.jomurgel.pocketcasts.ui.components.SlowIcons
+import com.jomurgel.pocketcasts.ui.components.SlowLogo
+import com.jomurgel.pocketcasts.ui.components.TopBar
+import com.jomurgel.pocketcasts.ui.theme.SlowStyle
+import com.jomurgel.pocketcasts.ui.theme.SlowText
+import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
-import com.thelightphone.sdk.SimpleLightScreen
-import com.thelightphone.sdk.ui.LightBarButton
-import com.thelightphone.sdk.ui.LightIcons
+import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
-import com.thelightphone.sdk.ui.LightText
-import com.thelightphone.sdk.ui.LightTextVariant
-import com.thelightphone.sdk.ui.LightTheme
-import com.thelightphone.sdk.ui.LightThemeController
-import com.thelightphone.sdk.ui.LightThemeTokens
-import com.thelightphone.sdk.ui.LightTopBar
-import com.thelightphone.sdk.ui.LightTopBarCenter
-import com.thelightphone.sdk.ui.gridUnitsAsDp
-import com.thelightphone.sdk.ui.lightClickable
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+/** The two settings that destroy something take a second tap within a few seconds. */
+enum class Confirming { NONE, CLEAR_DOWNLOADS, SIGN_OUT }
 
 class SettingsViewModel(
     private val authRepository: AuthRepository,
@@ -55,15 +63,33 @@ class SettingsViewModel(
 
     val authState = authRepository.authState
     val refreshState = libraryRepository.refreshState
+    val refreshedAt = libraryRepository.refreshedAt.stateIn(viewModelScope, SharingStarted.Lazily, null)
+    val downloadBytes = downloadManager.downloads
+        .map { list -> list.sumOf { it.bytes } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, 0L)
     val badgeMode = libraryPrefs.badgeMode.stateIn(viewModelScope, SharingStarted.Lazily, BadgeMode.OFF)
     val autoShowPlayer = libraryPrefs.autoShowPlayer.stateIn(viewModelScope, SharingStarted.Lazily, true)
+    val defaultSpeed = libraryPrefs.defaultSpeed.stateIn(viewModelScope, SharingStarted.Lazily, 1.0f)
+    val streamOnMetered = libraryPrefs.streamOnMetered
+        .stateIn(viewModelScope, SharingStarted.Lazily, StreamOnMetered.ASK)
+
+    fun cycleBadgeMode() {
+        viewModelScope.launch { libraryPrefs.cycleBadgeMode() }
+    }
 
     fun toggleAutoShowPlayer() {
         viewModelScope.launch { libraryPrefs.toggleAutoShowPlayer() }
     }
 
-    fun cycleBadgeMode() {
-        viewModelScope.launch { libraryPrefs.cycleBadgeMode() }
+    fun cycleDefaultSpeed() {
+        val next = SPEED_PRESETS[(SPEED_PRESETS.indexOf(defaultSpeed.value) + 1).mod(SPEED_PRESETS.size)]
+        viewModelScope.launch { libraryPrefs.setDefaultSpeed(next) }
+    }
+
+    fun cycleStreamOnMetered() {
+        val values = StreamOnMetered.entries
+        val next = values[(values.indexOf(streamOnMetered.value) + 1) % values.size]
+        viewModelScope.launch { libraryPrefs.setStreamOnMetered(next) }
     }
 
     /** Full account refresh, matching the official app's "Refresh Now". */
@@ -72,42 +98,46 @@ class SettingsViewModel(
         viewModelScope.launch { libraryRepository.refresh() }
     }
 
-    private val _storageBytes = MutableStateFlow(0L)
-    val storageBytes = _storageBytes.asStateFlow()
+    private val _confirming = MutableStateFlow(Confirming.NONE)
+    val confirming = _confirming.asStateFlow()
+    private var disarm: Job? = null
 
-    override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
-        super.onScreenShow(screen)
-        refreshStorage()
+    /** The first tap arms [action]; a second one within a few seconds runs it. */
+    private fun confirmThen(action: Confirming, run: () -> Unit) {
+        disarm?.cancel()
+        if (_confirming.value == action) {
+            _confirming.value = Confirming.NONE
+            run()
+        } else {
+            _confirming.value = action
+            disarm = viewModelScope.launch {
+                delay(CONFIRM_MS)
+                _confirming.value = Confirming.NONE
+            }
+        }
     }
 
-    fun clearDownloads() {
-        viewModelScope.launch {
-            downloadManager.clearAll()
-            refreshStorage()
-        }
+    fun tapClearDownloads() = confirmThen(Confirming.CLEAR_DOWNLOADS) {
+        viewModelScope.launch { downloadManager.clearAll() }
     }
 
     private val _signOut = MutableStateFlow(SignOutState.IDLE)
     val signOut = _signOut.asStateFlow()
 
-    fun signOut() {
-        if (_signOut.value != SignOutState.IDLE) return
-        _signOut.value = SignOutState.RUNNING
-        viewModelScope.launch {
-            authRepository.signOut()
-            _signOut.value = SignOutState.DONE
+    fun tapSignOut() = confirmThen(Confirming.SIGN_OUT) {
+        if (_signOut.value == SignOutState.IDLE) {
+            _signOut.value = SignOutState.RUNNING
+            viewModelScope.launch {
+                authRepository.signOut()
+                _signOut.value = SignOutState.DONE
+            }
         }
-    }
-
-    private fun refreshStorage() {
-        viewModelScope.launch { _storageBytes.value = downloadManager.storageBytes() }
     }
 }
 
 enum class SignOutState { IDLE, RUNNING, DONE }
 
-class SettingsScreen(sealedActivity: SealedLightActivity) :
-    LightScreen<Unit, SettingsViewModel>(sealedActivity) {
+class SettingsScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<SettingsViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<SettingsViewModel>
         get() = SettingsViewModel::class.java
@@ -122,105 +152,103 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
 
     @Composable
     override fun Content() {
-        val themeColors by LightThemeController.colors.collectAsState()
         val authState by viewModel.authState.collectAsState()
-        val storageBytes by viewModel.storageBytes.collectAsState()
         val refreshState by viewModel.refreshState.collectAsState()
-        val signOut by viewModel.signOut.collectAsState()
+        val refreshedAt by viewModel.refreshedAt.collectAsState()
+        val downloadBytes by viewModel.downloadBytes.collectAsState()
         val badgeMode by viewModel.badgeMode.collectAsState()
         val autoShowPlayer by viewModel.autoShowPlayer.collectAsState()
+        val defaultSpeed by viewModel.defaultSpeed.collectAsState()
+        val streamOnMetered by viewModel.streamOnMetered.collectAsState()
+        val confirming by viewModel.confirming.collectAsState()
+        val signOut by viewModel.signOut.collectAsState()
 
         // Leaving any sooner would take the view model, and the sign-out it is running, with it.
         LaunchedEffect(signOut) { if (signOut == SignOutState.DONE) goBack(null) }
 
-        LightTheme(colors = themeColors) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .swipeBack { goBack(null) }
-                    .background(LightThemeTokens.colors.background),
+        Frame(
+            // Settings is a place to change things, not to keep listening; the comps leave the bar off.
+            showMiniPlayer = false,
+            topBar = {
+                TopBar(
+                    title = "Settings",
+                    left = BarAction.Icon(SlowIcons.BACK, "Back") { goBack(null) },
+                    right = null,
+                )
+            },
+        ) {
+            LightScrollView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                scrollBarPosition = LightScrollBarPosition.Inside,
             ) {
-                LightTopBar(
-                    leftButton = LightBarButton.LightIcon(
-                        icon = LightIcons.BACK,
-                        onClick = { goBack(null) },
-                    ),
-                    center = LightTopBarCenter.Text("Settings"),
-                    rightButton = null,
-                    modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
+                val email = (authState as? AuthState.SignedIn)?.email
+                Column(Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), bottom = 24.lp3Dp())) {
+                    SlowText(email ?: "Not signed in", SlowStyle.TITLE, maxLines = 1)
+                    val synced = if (refreshState is RefreshState.Refreshing) {
+                        "Syncing…"
+                    } else {
+                        syncedLabel(refreshedAt, System.currentTimeMillis())
+                    }
+                    val saved = "${formatBytes(downloadBytes)} saved".takeIf { downloadBytes > 0 }
+                    listOfNotNull(synced, saved).takeIf { it.isNotEmpty() }?.let {
+                        SlowText(it.joinToString(" · "), SlowStyle.META, secondary = true, maxLines = 1)
+                    }
+                    (refreshState as? RefreshState.Failed)?.let {
+                        SlowText(it.message, SlowStyle.META, secondary = true)
+                    }
+                }
+
+                SectionLabel("LIBRARY")
+                SettingsRow("Badge", viewModel::cycleBadgeMode, end = RowEnd.Value(badgeMode.label))
+
+                SectionLabel("PLAYBACK")
+                SettingsRow("Default speed", viewModel::cycleDefaultSpeed, end = RowEnd.Value(formatSpeed(defaultSpeed)))
+                SettingsRow("Auto-show player", viewModel::toggleAutoShowPlayer, end = RowEnd.Toggle(autoShowPlayer))
+
+                SectionLabel("STORAGE AND DATA")
+                SettingsRow(
+                    label = if (confirming == Confirming.CLEAR_DOWNLOADS) "Tap again to clear" else "Downloads",
+                    onClick = viewModel::tapClearDownloads,
+                    end = RowEnd.Value(if (downloadBytes > 0) formatBytes(downloadBytes) else "NONE"),
+                    enabled = downloadBytes > 0,
+                )
+                SettingsRow(
+                    label = "Stream on mobile data",
+                    onClick = viewModel::cycleStreamOnMetered,
+                    end = RowEnd.Value(streamOnMetered.label),
                 )
 
-                // With the footer, the rows run past the bottom of the screen
-                // (sooner with a refresh error showing), so they scroll.
-                LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    val signedInAs = (authState as? AuthState.SignedIn)?.email
-                    LightText(
-                        text = signedInAs?.let { "Signed in as $it" } ?: "Not signed in",
-                        variant = LightTextVariant.Copy,
-                        modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
+                if (email != null) {
+                    SectionLabel("ACCOUNT")
+                    SettingsRow(
+                        label = if (refreshState is RefreshState.Refreshing) "Refreshing…" else "Refresh now",
+                        onClick = viewModel::refreshNow,
                     )
-                    LightText(
-                        text = "Downloads: ${formatBytes(storageBytes)}",
-                        variant = LightTextVariant.Detail,
-                        lighten = true,
-                        modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.5f.gridUnitsAsDp()),
+                    SettingsRow(
+                        label = when {
+                            signOut != SignOutState.IDLE -> "Signing out…"
+                            confirming == Confirming.SIGN_OUT -> "Tap again to sign out"
+                            else -> "Sign out"
+                        },
+                        onClick = viewModel::tapSignOut,
+                        enabled = signOut == SignOutState.IDLE,
                     )
+                }
 
-                    SettingsAction("BADGE: ${badgeMode.label}") { viewModel.cycleBadgeMode() }
-                    SettingsAction("AUTO-SHOW PLAYER: ${if (autoShowPlayer) "ON" else "OFF"}") {
-                        viewModel.toggleAutoShowPlayer()
+                Row(
+                    modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 48.lp3Dp(), bottom = 40.lp3Dp()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(28.lp3Dp()),
+                ) {
+                    SlowLogo(widthPx = 101)
+                    Column {
+                        SlowText("$TOOL_NAME $TOOL_VERSION", SlowStyle.META)
+                        SlowText(NOT_AFFILIATED, SlowStyle.FINE, secondary = true)
                     }
-                    if (signedInAs != null) {
-                        SettingsAction(
-                            if (refreshState is RefreshState.Refreshing) "REFRESHING…" else "REFRESH NOW",
-                        ) { viewModel.refreshNow() }
-                        if (refreshState is RefreshState.Failed) {
-                            LightText(
-                                text = (refreshState as RefreshState.Failed).message,
-                                variant = LightTextVariant.Detail,
-                                lighten = true,
-                                modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
-                            )
-                        }
-                    }
-                    SettingsAction("CLEAR DOWNLOADS") { viewModel.clearDownloads() }
-                    if (signOut != SignOutState.IDLE) {
-                        SettingsAction("SIGNING OUT…") {}
-                    } else if (signedInAs != null) {
-                        SettingsAction("SIGN OUT") { viewModel.signOut() }
-                    }
-                    LightText(
-                        text = "$TOOL_NAME $TOOL_VERSION",
-                        variant = LightTextVariant.Detail,
-                        modifier = Modifier.padding(start = 1f.gridUnitsAsDp(), end = 1f.gridUnitsAsDp(), top = 1f.gridUnitsAsDp()),
-                    )
-                    LightText(
-                        text = NOT_AFFILIATED,
-                        variant = LightTextVariant.Detail,
-                        lighten = true,
-                        modifier = Modifier.padding(start = 1f.gridUnitsAsDp(), end = 1f.gridUnitsAsDp(), bottom = 1f.gridUnitsAsDp()),
-                    )
                 }
             }
         }
     }
-
-    @Composable
-    private fun SettingsAction(label: String, onClick: () -> Unit) {
-        LightText(
-            text = label,
-            variant = LightTextVariant.Heading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .lightClickable(onClick = onClick)
-                .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
-        )
-    }
 }
 
-internal fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000_000 -> "%.1f GB".format(bytes / 1_000_000_000.0)
-    bytes >= 1_000_000 -> "%.0f MB".format(bytes / 1_000_000.0)
-    bytes >= 1_000 -> "%.0f KB".format(bytes / 1_000.0)
-    else -> "$bytes B"
-}
+private const val CONFIRM_MS = 3_000L

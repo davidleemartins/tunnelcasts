@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val KEY_PODCAST_SORT = stringPreferencesKey("podcast_sort")
+// Written by 0.2.x, when the direction could be flipped. Only ever removed now.
 private val KEY_PODCAST_SORT_DESC = booleanPreferencesKey("podcast_sort_desc")
 private val KEY_PODCAST_BADGE = stringPreferencesKey("podcast_badge")
 private val KEY_AUTO_SHOW_PLAYER = booleanPreferencesKey("auto_show_player")
@@ -151,7 +152,17 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun cyclePodcastSort() = updatePodcastOrder { it.nextSort() }
+    /**
+     * The menu offers each field in its natural direction only. A direction an
+     * older build saved is dropped here and ignored on read, so the list
+     * always runs the way the menu says.
+     */
+    suspend fun setPodcastSort(sort: PodcastSort) {
+        dataStore.edit { prefs ->
+            prefs[KEY_PODCAST_SORT] = sort.name
+            prefs.remove(KEY_PODCAST_SORT_DESC)
+        }
+    }
 
     suspend fun cycleBadgeMode() {
         dataStore.edit { prefs ->
@@ -160,15 +171,6 @@ class LibraryPrefs(private val dataStore: DataStore<Preferences>) {
         }
     }
 
-    suspend fun togglePodcastDirection() = updatePodcastOrder { it.toggled() }
-
-    private suspend fun updatePodcastOrder(change: (PodcastOrder) -> PodcastOrder) {
-        dataStore.edit { prefs ->
-            val next = change(prefs.podcastOrder())
-            prefs[KEY_PODCAST_SORT] = next.sort.name
-            prefs[KEY_PODCAST_SORT_DESC] = next.descending
-        }
-    }
 }
 
 // An unknown value (say, from a newer build) reads as the default.
@@ -185,5 +187,5 @@ private fun Preferences.artworkMode(podcastUuid: String): ArtworkMode =
 
 private fun Preferences.podcastOrder(): PodcastOrder {
     val sort = PodcastSort.entries.firstOrNull { it.name == this[KEY_PODCAST_SORT] } ?: return PodcastOrder()
-    return PodcastOrder(sort, this[KEY_PODCAST_SORT_DESC] ?: sort.defaultDescending)
+    return PodcastOrder(sort)
 }
