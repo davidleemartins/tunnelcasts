@@ -8,6 +8,7 @@ import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
+import com.jomurgel.pocketcasts.playback.tunnelWontStream
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -138,9 +139,11 @@ class MiniPlayerModel(
             }
             val uuid = controller.nowPlaying.value?.episodeUuid ?: upNextHead()
             val downloaded = uuid?.let { library.episode(it) }?.isDownloaded ?: false
-            gate.guard(downloaded) {
+            val tunnelOnly = controller.tunnelWontStream(uuid?.let { library.episode(it) }) // Tunnelcasts
+            gate.guard(downloaded || tunnelOnly) {
                 if (controller.nowPlaying.value == null) controller.playFromQueue() else controller.togglePlayPause()
             }
+            if (tunnelOnly) onUnavailable() // Tunnelcasts: opens the player, whose tunnel note says why it can't play
         }
     }
 
