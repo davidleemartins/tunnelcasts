@@ -6,6 +6,7 @@ import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
+import com.jomurgel.pocketcasts.playback.tunnelWontStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,7 +53,7 @@ class PlayControl(
             return
         }
         scope.launch {
-            gate.guard(episode.isDownloaded) {
+            gate.guard(episode.isDownloaded || controller.tunnelWontStream(episode)) { // Tunnelcasts: playNow says why it can't play
                 if (loaded) {
                     controller.togglePlayPause()
                     return@guard

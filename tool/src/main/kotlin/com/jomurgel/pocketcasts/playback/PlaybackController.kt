@@ -86,7 +86,7 @@ class PlaybackController(
     /** The speed an episode starts at when the listener starts it. */
     private val defaultSpeed: suspend () -> Float = { 1.0f },
     // Tunnelcasts: true for shows set to download through the tunnel, which never stream.
-    private val noDirectStream: suspend (String) -> Boolean = { false },
+    internal val noDirectStream: suspend (String) -> Boolean = { false },
 ) {
     private var handle: PlayerHandle? = null
     private var samplerJob: Job? = null

@@ -116,7 +116,7 @@ class SignInScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<SignInV
 
         Frame(
             showMiniPlayer = false,
-            topBar = { TopBar(title = "Sign in", left = null, right = com.jomurgel.pocketcasts.ui.components.BarAction.Text("TUNNEL") { navigateTo(screenFactory = { TunnelScreen(it) }) }) }, // Tunnelcasts: the tunnel can be set up before signing in
+            topBar = { TopBar(title = "Sign in", left = null, right = null) },
         ) {
             Column(Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 40.lp3Dp())) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.lp3Dp())) {
@@ -167,6 +167,7 @@ class SignInScreen(sealedActivity: SealedLightActivity) : SlowcastScreen<SignInV
                     align = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(top = 24.lp3Dp()),
                 )
+                TunnelSignInRow { navigateTo(screenFactory = { TunnelScreen(it) }) } // Tunnelcasts: the tunnel can be set up before signing in
             }
         }
     }

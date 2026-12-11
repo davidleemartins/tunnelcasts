@@ -1,5 +1,7 @@
 package com.jomurgel.pocketcasts.playback
 
+import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.thelightphone.sdk.audio.LightAudioSource
 import java.io.File
 
@@ -33,3 +35,11 @@ internal suspend fun tunnelSourceInsteadOfStream(
     podcastUuid: String,
     noDirectStream: suspend (String) -> Boolean,
 ): LightAudioSource? = if (tunnelBlocksStreaming(podcastUuid, noDirectStream)) NOT_DOWNLOADED_SOURCE else null
+
+/**
+ * True when [episode] isn't downloaded and its show downloads through the tunnel. Slowcast's
+ * mobile data prompt asks before streaming, but this episode won't stream whatever the answer,
+ * so the play buttons skip the prompt for it and say why it can't play instead.
+ */
+internal suspend fun PlaybackController.tunnelWontStream(episode: EpisodeEntity?): Boolean =
+    episode != null && !episode.isDownloaded && tunnelBlocksStreaming(episode.podcastUuid, noDirectStream)

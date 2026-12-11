@@ -41,6 +41,7 @@ import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.playback.SleepChoice
 import com.jomurgel.pocketcasts.playback.SleepTimer
+import com.jomurgel.pocketcasts.playback.tunnelWontStream
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.BottomSheet
 import com.jomurgel.pocketcasts.ui.components.CoverImage
@@ -163,7 +164,7 @@ class PlayerViewModel(
         val head = upNextQueue.queue.value.firstOrNull()
         val episode = if (localIsCurrent) currentEpisode.value else queueHeadEpisode.value
         viewModelScope.launch {
-            gate.guard(episode?.isDownloaded == true) {
+            gate.guard(episode?.isDownloaded == true || controller.tunnelWontStream(episode)) { // Tunnelcasts: the player's tunnel note says why it can't play
                 if (localIsCurrent || head == null) controller.togglePlayPause() else controller.playFromQueue()
             }
         }

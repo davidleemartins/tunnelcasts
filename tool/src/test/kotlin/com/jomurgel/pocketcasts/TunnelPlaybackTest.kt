@@ -1,8 +1,13 @@
 package com.jomurgel.pocketcasts
 
+import com.jomurgel.pocketcasts.data.Connection
+import com.jomurgel.pocketcasts.data.NetworkPolicy
 import com.jomurgel.pocketcasts.data.ProgressRepository
+import com.jomurgel.pocketcasts.data.StreamOnMetered
 import com.jomurgel.pocketcasts.data.UpNextQueue
+import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.isDownloaded
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeState
 import com.jomurgel.pocketcasts.data.sync.RemotePodcast
@@ -14,6 +19,8 @@ import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.playback.TUNNEL_PLAY_AFTER_DOWNLOAD
+import com.jomurgel.pocketcasts.playback.tunnelWontStream
+import com.jomurgel.pocketcasts.ui.StreamGate
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
@@ -188,5 +195,50 @@ class TunnelPlaybackTest {
         val file = NOT_DOWNLOADED_SOURCE.file
         assertFalse(file.exists())
         assertFalse(file.parentFile!!.isDirectory, "its folder is a device, so nothing can create it")
+    }
+    @Test
+    fun `only a tunnel show's episode that isn't downloaded counts as won't stream`() = runTest {
+        val controller = controller(setOf("tunnel-show"))
+        assertTrue(controller.tunnelWontStream(episode("e1", "tunnel-show")))
+        val downloaded = episode("e2", "tunnel-show", filePath = "/data/episodes/e2.mp3").copy(downloadState = DownloadState.DONE)
+        assertFalse(controller.tunnelWontStream(downloaded))
+        assertFalse(controller.tunnelWontStream(episode("e3", "other-show")))
+        assertFalse(controller.tunnelWontStream(null))
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `if the setting can't be read, the episode counts as won't stream`() = runTest {
+        val controller = PlaybackController(
+            this, progress, queue,
+            episodeLookup = { episodeDao.get(it) },
+            noDirectStream = { error("setting unreadable") },
+        )
+        assertTrue(controller.tunnelWontStream(episode("e1", "any-show")))
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `on mobile data with ask, a tunnel episode skips the stream prompt and other shows still get it`() = runTest {
+        val controller = controller(setOf("tunnel-show"))
+        val gate = StreamGate(
+            network = NetworkPolicy { Connection.METERED },
+            setting = { StreamOnMetered.ASK },
+            streamAlways = {},
+            scope = backgroundScope,
+        )
+        val started = mutableListOf<String>()
+        for (e in listOf(episode("e1", "tunnel-show"), episode("e2", "other-show"))) {
+            // The same check the play buttons make.
+            gate.guard(e.isDownloaded || controller.tunnelWontStream(e)) { started += e.uuid }
+            if (e.uuid == "e1") {
+                assertEquals(listOf("e1"), started, "no prompt: it goes straight to saying it plays only after it's downloaded")
+                assertFalse(gate.asking.value)
+            }
+        }
+        assertEquals(listOf("e1"), started)
+        assertTrue(gate.asking.value, "a show that streams still asks first")
+        gate.cancel()
+        controller.shutdownForTest()
     }
 }
