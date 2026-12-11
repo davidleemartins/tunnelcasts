@@ -1,5 +1,6 @@
 package com.jomurgel.pocketcasts.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -7,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.TunnelShows
 import com.jomurgel.pocketcasts.data.db.DownloadState
@@ -20,6 +22,7 @@ import com.jomurgel.pocketcasts.ui.components.SettingsRow
 import com.jomurgel.pocketcasts.ui.theme.SlowStyle
 import com.jomurgel.pocketcasts.ui.theme.SlowText
 import com.jomurgel.pocketcasts.ui.theme.lp3Dp
+import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -146,3 +149,22 @@ internal fun tunnelPlayerNote(tunneled: Boolean, nowPlaying: NowPlaying?): Strin
     }
 
 private const val PLAYS_AFTER_DOWNLOAD = "It plays only after it's downloaded, never streamed directly."
+
+/**
+ * "Set up tunnel" under the sign-in form. Signed out, Slowcast has no way to Settings, so this
+ * is how the tunnel gets set up before signing in. Kept short so it still fits under the form
+ * when a sign-in error shows.
+ */
+@Composable
+fun TunnelSignInRow(onClick: () -> Unit) {
+    SlowText(
+        "Set up tunnel",
+        SlowStyle.TITLE,
+        maxLines = 1,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.lp3Dp())
+            .lightClickable(role = Role.Button, onClick = onClick)
+            .padding(vertical = 20.lp3Dp()),
+    )
+}

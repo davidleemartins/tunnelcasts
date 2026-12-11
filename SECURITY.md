@@ -81,7 +81,7 @@ The hardening pass:
 The Slowcast 0.3.0 merge:
 
 - **Same rules, new screens.** Slowcast 0.3.0 redesigned its screens, so Tunnelcasts' controls moved with them: the per-show switch to the show's settings, the tunnel notes and "Download again" to the new episode screen, the ad check marks to the show's episode list, the player's note under the new player's times, and the Tunnel screen to Settings, drawn with Slowcast's own rows. Slowcast's new play buttons all go through `PlaybackController.playNow`, so the streaming block covers them without a new hook.
-- **The Tunnel screen opens from the sign-in screen too.** Slowcast 0.3.0 opens straight on its sign-in screen when no one is signed in, with no way to Settings. Tunnelcasts adds TUNNEL to that screen's top bar, so the config can be loaded and tested before signing in. That's also how the emulator test in CI reaches it, since it has no Pocket Casts account.
+- **The Tunnel screen opens from the sign-in screen too.** Slowcast 0.3.0 opens straight on its sign-in screen when no one is signed in, with no way to Settings. Tunnelcasts adds a "Set up tunnel" row under the sign-in form, so the config can be loaded and tested before signing in. That's also how the emulator test in CI reaches it, since it has no Pocket Casts account.
 - **The cancel fix stays.** Slowcast 0.3.0 still cancels downloads without a lock, so a request being queued or a transfer just starting can slip past a cancel. Tunnelcasts keeps its own fix in `DownloadManager` (each cancel starts a new generation, under a lock).
 - **Tunnel downloads have a size cap, like Slowcast's.** Slowcast 0.3.0 stops a direct download that runs past its stated size by more than a tenth, or past 2 GiB when it gives no size. `Tunnel.transfer` now does the same for tunnel downloads: it stops one that sends more than the size the server gave, or more than 2 GiB when it gave none (`TunnelTooLargeException`). That's never retried, so a server that never stops can't fill the phone three times over. The episode screen says "the server sent more than the episode's size".
 
@@ -110,7 +110,7 @@ Built, but only tested on the emulator so far.
 1. Generate a WireGuard config on the VPN provider's site.
 2. Connect the phone by USB if your LightOS has the USB option for Tool Manager, otherwise use a Wi-Fi network you trust. Never public or shared Wi-Fi.
 3. Open Tool Manager, go to Tunnelcasts, open "Tunnel config" and upload the `.conf`. Then press "Load config" (or just open Tunnelcasts on the phone).
-4. On the phone: Settings, Tunnel (or TUNNEL at the top of the sign-in screen, if you aren't signed in yet). It should say "Config loaded" with the upload time and server. In Tool Manager the "Tunnel config" folder should be empty again.
+4. On the phone: Settings, Tunnel (or "Set up tunnel" under the sign-in form, if you aren't signed in yet). It should say "Config loaded" with the upload time and server. In Tool Manager the "Tunnel config" folder should be empty again.
 5. Tap "Test tunnel" and check the country.
 6. Delete the `.conf` from your computer.
 

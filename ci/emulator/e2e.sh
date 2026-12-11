@@ -136,8 +136,8 @@ cp "$OUT/.stored" "$OUT/.stored-copy"
 rm "$OUT/.stored"
 
 step "Tunnel screen"
-# Signed out, Slowcast opens on its sign-in screen; Tunnelcasts adds TUNNEL to its top bar.
-$UI tap TUNNEL
+# Signed out, Slowcast opens on its sign-in screen; Tunnelcasts adds "Set up tunnel" under the form.
+$UI tap "Set up tunnel"
 $UI wait "Config loaded" 30 || fail "Tunnel screen doesn't show the config"
 $UI wait "Server: " 5
 $UI wait "Uploaded " 5
