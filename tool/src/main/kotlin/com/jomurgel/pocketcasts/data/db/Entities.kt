@@ -46,6 +46,9 @@ data class PodcastEntity(
         Index(value = ["podcast_uuid", "published_at"]),
         Index(value = ["play_status", "position_updated_at"]),
         Index(value = ["download_state"]),
+        // The badges' unfinished count, and Starred's list and count, without scanning every episode.
+        Index(value = ["podcast_uuid", "is_archived", "play_status"]),
+        Index(value = ["starred", "published_at"]),
     ],
 )
 data class EpisodeEntity(
@@ -67,6 +70,10 @@ data class EpisodeEntity(
     @ColumnInfo(name = "download_progress") val downloadProgress: Int = 0,
     @ColumnInfo(name = "file_path") val filePath: String? = null,
 )
+
+/** On the phone, so it plays without the network. */
+val EpisodeEntity.isDownloaded: Boolean
+    get() = downloadState == DownloadState.DONE && filePath != null
 
 /** Outbox for progress pushes; PK-upsert keeps only the newest per episode. */
 @Entity(tableName = "pending_progress")
@@ -127,4 +134,45 @@ data class NewestEpisode(
 data class SyncMetaEntity(
     @PrimaryKey @ColumnInfo(name = "key") val key: String,
     @ColumnInfo(name = "value") val value: String,
+)
+
+/** Show notes, broken into blocks and saved as JSON, so an episode opened offline still has them. */
+@Entity(
+    tableName = "show_notes",
+    foreignKeys = [
+        ForeignKey(
+            entity = EpisodeEntity::class,
+            parentColumns = ["uuid"],
+            childColumns = ["episode_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ShowNotesEntity(
+    @PrimaryKey @ColumnInfo(name = "episode_uuid") val episodeUuid: String,
+    @ColumnInfo(name = "text") val text: String,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+)
+
+/**
+ * When each show's cover was last checked. The images themselves are files;
+ * this only decides when to ask the server again.
+ */
+@Entity(
+    tableName = "artwork",
+    foreignKeys = [
+        ForeignKey(
+            entity = PodcastEntity::class,
+            parentColumns = ["uuid"],
+            childColumns = ["podcast_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class ArtworkEntity(
+    @PrimaryKey @ColumnInfo(name = "podcast_uuid") val podcastUuid: String,
+    @ColumnInfo(name = "etag") val etag: String? = null,
+    @ColumnInfo(name = "fetched_at") val fetchedAt: Long,
+    // No cover, or one that couldn't be converted: draw the placeholder until the next weekly check.
+    @ColumnInfo(name = "missing", defaultValue = "0") val missing: Boolean = false,
 )

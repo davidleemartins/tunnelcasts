@@ -4,6 +4,7 @@ import com.jomurgel.pocketcasts.data.db.SyncMetaDao
 import com.jomurgel.pocketcasts.data.db.SyncMetaEntity
 import com.jomurgel.pocketcasts.data.sync.QueueAction
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
+import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,8 @@ data class QueueChange(
     val action: Int,
     val modifiedAtMs: Long,
     val item: QueueItem?,
+    /** The full order, for a REPLACE. */
+    val items: List<QueueItem>? = null,
 )
 
 private const val KEY_QUEUE = "up_next_queue"
@@ -46,8 +49,8 @@ private val queueJson = Json { ignoreUnknownKeys = true }
  * change log; [sync] pushes the log with our watermark and adopts whatever
  * queue the server answers with. The server owns the order — we never diff.
  *
- * Persisted as JSON in sync_meta because the SDK's buildDatabase exposes no
- * Room migration hooks; the queue is small and bounded, so this is fine.
+ * Persisted as JSON in sync_meta, next to the watermark it goes with; the
+ * queue is small, so a table of its own would buy nothing.
  */
 class UpNextQueue(
     private val syncMetaDao: SyncMetaDao,
@@ -55,6 +58,9 @@ class UpNextQueue(
     private val now: () -> Long = { System.currentTimeMillis() },
 ) {
     private val mutex = Mutex()
+
+    /** One sync at a time: each clears the changes it sent, so two at once could clear each other's. */
+    private val syncing = Mutex()
     private var loaded = false
 
     /** Bumped by [reset], so a sync begun before it can tell its answer is stale. */
@@ -88,26 +94,17 @@ class UpNextQueue(
         return _queue.value.firstOrNull()
     }
 
-    suspend fun playNow(item: QueueItem) = edit(QueueAction.PLAY_NOW, item) { queue ->
-        listOf(item) + queue.filterNot { it.episodeUuid == item.episodeUuid }
-    }
+    suspend fun playNow(item: QueueItem) = edit(QueueChange(QueueAction.PLAY_NOW, now(), item))
 
-    suspend fun playNext(item: QueueItem) = edit(QueueAction.PLAY_NEXT, item) { queue ->
-        val rest = queue.filterNot { it.episodeUuid == item.episodeUuid }
-        if (rest.isEmpty()) listOf(item) else listOf(rest.first()) + item + rest.drop(1)
-    }
+    suspend fun playNext(item: QueueItem) = edit(QueueChange(QueueAction.PLAY_NEXT, now(), item))
 
-    suspend fun playLast(item: QueueItem) = edit(QueueAction.PLAY_LAST, item) { queue ->
-        queue.filterNot { it.episodeUuid == item.episodeUuid } + item
-    }
+    suspend fun playLast(item: QueueItem) = edit(QueueChange(QueueAction.PLAY_LAST, now(), item))
 
     suspend fun remove(episodeUuid: String) {
         mutex.withLock {
             ensureLoaded()
             val item = _queue.value.firstOrNull { it.episodeUuid == episodeUuid } ?: return
-            applyEdit(QueueAction.REMOVE, item) { queue ->
-                queue.filterNot { it.episodeUuid == episodeUuid }
-            }
+            applyEdit(QueueChange(QueueAction.REMOVE, now(), item))
         }
     }
 
@@ -119,35 +116,70 @@ class UpNextQueue(
             if (upcoming.isEmpty()) return
             _queue.value = _queue.value.take(1)
             writeQueue(_queue.value)
-            upcoming.forEach { appendChange(QueueChange(QueueAction.REMOVE, now(), it)) }
+            writeChanges(readChanges() + upcoming.map { QueueChange(QueueAction.REMOVE, now(), it) })
         }
     }
 
-    /** Move an upcoming episode to just after the current one. */
-    suspend fun moveToTop(episodeUuid: String) {
-        val item = _queue.value.firstOrNull { it.episodeUuid == episodeUuid } ?: return
-        remove(episodeUuid)
-        playNext(item)
-    }
+    /** One place earlier, but never ahead of the episode playing. */
+    suspend fun moveUp(episodeUuid: String) = swapWithNeighbour(episodeUuid, -1)
 
-    private suspend fun edit(action: Int, item: QueueItem, transform: (List<QueueItem>) -> List<QueueItem>) {
+    /** One place later. */
+    suspend fun moveDown(episodeUuid: String) = swapWithNeighbour(episodeUuid, +1)
+
+    /**
+     * Swaps an upcoming episode with the one beside it and records the whole
+     * new order as one REPLACE. The episode playing (index 0) stays put.
+     */
+    private suspend fun swapWithNeighbour(episodeUuid: String, step: Int) {
         mutex.withLock {
             ensureLoaded()
-            applyEdit(action, item, transform)
+            val queue = _queue.value
+            val from = queue.indexOfFirst { it.episodeUuid == episodeUuid }
+            val to = from + step
+            if (from < 1 || to < 1 || to > queue.lastIndex) return
+            val reordered = queue.toMutableList().apply { add(to, removeAt(from)) }
+            _queue.value = reordered
+            writeQueue(reordered)
+            appendChange(QueueChange(QueueAction.REPLACE, now(), item = null, items = reordered))
         }
     }
 
-    private suspend fun applyEdit(action: Int, item: QueueItem, transform: (List<QueueItem>) -> List<QueueItem>) {
-        _queue.value = transform(_queue.value)
+    /**
+     * Move an upcoming episode to just after the current one: a remove and a
+     * play next, as Pocket Casts sends it, made in one step so nothing can
+     * change the queue in between.
+     */
+    suspend fun moveToTop(episodeUuid: String) {
+        mutex.withLock {
+            ensureLoaded()
+            val item = _queue.value.firstOrNull { it.episodeUuid == episodeUuid } ?: return
+            applyEdit(QueueChange(QueueAction.REMOVE, now(), item))
+            applyEdit(QueueChange(QueueAction.PLAY_NEXT, now(), item))
+        }
+    }
+
+    private suspend fun edit(change: QueueChange) {
+        mutex.withLock {
+            ensureLoaded()
+            applyEdit(change)
+        }
+    }
+
+    private suspend fun applyEdit(change: QueueChange) {
+        _queue.value = change.applyTo(_queue.value)
         writeQueue(_queue.value)
-        appendChange(QueueChange(action, now(), item))
+        appendChange(change)
     }
 
     /**
      * Push pending changes, adopt the server's queue. Only the changes that
-     * were actually sent get cleared; edits made mid-flight survive.
+     * were actually sent get cleared. Edits made mid-flight survive: they stay
+     * in the log for the next sync and are laid over the server's answer, so
+     * the queue on screen doesn't lose them in the meantime.
      */
-    suspend fun sync(): Boolean {
+    suspend fun sync(): Boolean = syncing.withLock { syncOnce() }
+
+    private suspend fun syncOnce(): Boolean {
         val started: Int
         val (watermark, pending) = mutex.withLock {
             ensureLoaded()
@@ -155,14 +187,15 @@ class UpNextQueue(
             readWatermark() to readChanges()
         }
         val result = try {
-            backend.syncUpNext(watermark, pending.map { it.toRemote() })
+            backend.syncUpNext(watermark, supersede(pending).map { it.toRemote() })
         } catch (_: SyncException) {
             return false
         }
         mutex.withLock {
             if (generation != started) return false
+            val remaining = readChanges().drop(pending.size)
             result.episodes?.let { episodes ->
-                _queue.value = episodes.map {
+                val adopted = episodes.map {
                     QueueItem(
                         episodeUuid = it.uuid,
                         podcastUuid = it.podcastUuid,
@@ -170,10 +203,10 @@ class UpNextQueue(
                         audioUrl = it.audioUrl,
                     )
                 }
+                _queue.value = remaining.fold(adopted) { queue, change -> change.applyTo(queue) }
                 writeQueue(_queue.value)
             }
             writeWatermark(result.serverModified)
-            val remaining = readChanges().drop(pending.size)
             writeChanges(remaining)
         }
         return true
@@ -219,6 +252,36 @@ class UpNextQueue(
     }
 }
 
+/** What this change does to [queue], the same here as on the server. */
+internal fun QueueChange.applyTo(queue: List<QueueItem>): List<QueueItem> {
+    val target = item
+    return when (action) {
+        QueueAction.REPLACE -> items ?: queue
+        QueueAction.PLAY_NOW -> if (target == null) queue else listOf(target) + queue.without(target)
+        QueueAction.PLAY_NEXT -> {
+            if (target == null) return queue
+            val rest = queue.without(target)
+            if (rest.isEmpty()) listOf(target) else listOf(rest.first()) + target + rest.drop(1)
+        }
+        QueueAction.PLAY_LAST -> if (target == null) queue else queue.without(target) + target
+        QueueAction.REMOVE -> if (target == null) queue else queue.without(target)
+        else -> queue
+    }
+}
+
+private fun List<QueueItem>.without(item: QueueItem) = filterNot { it.episodeUuid == item.episodeUuid }
+
+/**
+ * A REPLACE carries the whole queue, so anything logged before the last one
+ * is already in it. Only that REPLACE and what came after it are sent. The
+ * log itself isn't trimmed here: sync clears exactly as many entries as it
+ * read, and edits made mid-flight sit after them.
+ */
+internal fun supersede(changes: List<QueueChange>): List<QueueChange> {
+    val last = changes.indexOfLast { it.action == QueueAction.REPLACE }
+    return if (last <= 0) changes else changes.drop(last)
+}
+
 private fun QueueChange.toRemote() = RemoteQueueChange(
     action = action,
     modifiedAtMs = modifiedAtMs,
@@ -226,6 +289,7 @@ private fun QueueChange.toRemote() = RemoteQueueChange(
     title = item?.title,
     audioUrl = item?.audioUrl,
     podcastUuid = item?.podcastUuid,
+    episodes = items?.map { RemoteQueueEpisode(it.episodeUuid, it.title, it.audioUrl, it.podcastUuid) },
 )
 
 fun com.jomurgel.pocketcasts.data.db.EpisodeEntity.toQueueItem(): QueueItem = QueueItem(

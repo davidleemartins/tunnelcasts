@@ -3,14 +3,19 @@ package com.jomurgel.pocketcasts
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.jomurgel.pocketcasts.data.ArtworkMode
 import com.jomurgel.pocketcasts.data.BadgeMode
+import com.jomurgel.pocketcasts.data.EpisodeFilter
 import com.jomurgel.pocketcasts.data.EpisodeSort
 import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.PodcastOrder
 import com.jomurgel.pocketcasts.data.PodcastSort
+import com.jomurgel.pocketcasts.data.PodcastsView
+import com.jomurgel.pocketcasts.data.StreamOnMetered
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +25,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class LibraryPrefsTest {
 
@@ -41,22 +47,35 @@ class LibraryPrefsTest {
     }
 
     @Test
-    fun `sort and direction changes persist`() = withPrefs { prefs, store ->
-        prefs.cyclePodcastSort()
-        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), prefs.podcastOrder.first())
-        prefs.togglePodcastDirection()
-        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = false), LibraryPrefs(store).podcastOrder.first())
+    fun `a picked sort persists in its natural direction`() = withPrefs { prefs, store ->
+        prefs.setPodcastSort(PodcastSort.RELEASED)
+        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), LibraryPrefs(store).podcastOrder.first())
+        prefs.setPodcastSort(PodcastSort.NAME)
+        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), prefs.podcastOrder.first())
     }
 
     @Test
-    fun `badge mode defaults to off and cycles unfinished, latest, off`() = withPrefs { prefs, store ->
+    fun `a direction saved by an older build is ignored, then dropped on the next pick`() = withPrefs { prefs, store ->
+        store.edit {
+            it[stringPreferencesKey("podcast_sort")] = "NAME"
+            it[booleanPreferencesKey("podcast_sort_desc")] = true
+        }
+        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), prefs.podcastOrder.first())
+
+        prefs.setPodcastSort(PodcastSort.ADDED)
+        assertEquals(setOf("podcast_sort"), store.data.first().asMap().keys.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `badge mode defaults to off, keeps a pick, and off clears the key`() = withPrefs { prefs, store ->
         assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.UNFINISHED)
         assertEquals(BadgeMode.UNFINISHED, prefs.badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.LATEST)
         assertEquals(BadgeMode.LATEST, LibraryPrefs(store).badgeMode.first())
-        prefs.cycleBadgeMode()
+        prefs.setBadgeMode(BadgeMode.OFF)
         assertEquals(BadgeMode.OFF, prefs.badgeMode.first())
+        assertTrue(store.data.first().asMap().isEmpty())
     }
 
     @Test
@@ -83,6 +102,7 @@ class LibraryPrefsTest {
         prefs.toggleShowArchived("p1")
         prefs.toggleShowArchived("p1")
         repeat(EpisodeSort.entries.size) { prefs.cycleEpisodeSort("p1") }
+        repeat(EpisodeFilter.entries.size) { prefs.cycleEpisodeFilter("p1") }
         assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.filter { "p1" in it }.toSet())
     }
 
@@ -91,12 +111,21 @@ class LibraryPrefsTest {
         prefs.toggleShowArchived("kept")
         prefs.cycleEpisodeSort("gone")
         prefs.toggleShowArchived("gone")
-        prefs.cyclePodcastSort()
+        prefs.cycleEpisodeFilter("gone")
+        prefs.setPodcastSort(PodcastSort.RELEASED)
 
         prefs.pruneShows(keep = setOf("kept"))
 
         val keys = store.data.first().asMap().keys.map { it.name }.toSet()
-        assertEquals(setOf("show_archived:kept", "podcast_sort", "podcast_sort_desc"), keys)
+        assertEquals(setOf("show_archived:kept", "podcast_sort"), keys)
+    }
+
+    @Test
+    fun `a show's filter is kept per show`() = withPrefs { prefs, store ->
+        assertEquals(EpisodeFilter.ALL, prefs.episodeView("p1").first().filter)
+        prefs.cycleEpisodeFilter("p1")
+        assertEquals(EpisodeFilter.UNPLAYED, LibraryPrefs(store).episodeView("p1").first().filter)
+        assertEquals(EpisodeFilter.ALL, prefs.episodeView("p2").first().filter)
     }
 
     @Test
@@ -113,5 +142,61 @@ class LibraryPrefsTest {
         // e.g. a value written by a newer build after a downgrade
         store.edit { it[stringPreferencesKey("podcast_sort")] = "SHUFFLE" }
         assertEquals(PodcastOrder(), prefs.podcastOrder.first())
+    }
+
+    @Test
+    fun `artwork starts off and toggles`() = withPrefs { prefs, store ->
+        assertEquals(false, prefs.showArtwork.first())
+        prefs.toggleShowArtwork()
+        assertEquals(true, LibraryPrefs(store).showArtwork.first())
+    }
+
+    @Test
+    fun `the podcasts view is a list while artwork is off, whatever was picked`() = withPrefs { prefs, _ ->
+        assertEquals(PodcastsView.LIST, prefs.podcastsView.first())
+        prefs.toggleShowArtwork()
+        prefs.setPodcastsView(PodcastsView.LARGE_GRID)
+        assertEquals(PodcastsView.LARGE_GRID, prefs.podcastsView.first())
+        prefs.toggleShowArtwork()
+        assertEquals(PodcastsView.LIST, prefs.podcastsView.first())
+        // The pick comes back with the covers.
+        prefs.toggleShowArtwork()
+        assertEquals(PodcastsView.LARGE_GRID, prefs.podcastsView.first())
+    }
+
+    @Test
+    fun `default speed starts at 1x and persists`() = withPrefs { prefs, store ->
+        assertEquals(1.0f, prefs.defaultSpeed.first())
+        prefs.setDefaultSpeed(1.2f)
+        assertEquals(1.2f, LibraryPrefs(store).defaultSpeed.first())
+        prefs.setDefaultSpeed(1.0f)
+        assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `streaming on mobile data asks until told otherwise`() = withPrefs { prefs, store ->
+        assertEquals(StreamOnMetered.ASK, prefs.streamOnMetered.first())
+        prefs.setStreamOnMetered(StreamOnMetered.ALWAYS)
+        assertEquals(StreamOnMetered.ALWAYS, LibraryPrefs(store).streamOnMetered.first())
+    }
+
+    @Test
+    fun `each show's artwork mode starts on auto and cycles`() = withPrefs { prefs, store ->
+        assertEquals(ArtworkMode.AUTO, prefs.artworkMode("p1").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(ArtworkMode.BLACK_WHITE, LibraryPrefs(store).artworkMode("p1").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(ArtworkMode.GRAYSCALE, prefs.artworkMode("p1").first())
+        assertEquals(ArtworkMode.AUTO, prefs.artworkMode("p2").first())
+        prefs.cycleArtworkMode("p1")
+        assertEquals(emptySet(), store.data.first().asMap().keys.map { it.name }.toSet())
+    }
+
+    @Test
+    fun `pruning drops artwork modes for shows no longer subscribed`() = withPrefs { prefs, store ->
+        prefs.cycleArtworkMode("kept")
+        prefs.cycleArtworkMode("gone")
+        prefs.pruneShows(keep = setOf("kept"))
+        assertEquals(setOf("artwork_mode:kept"), store.data.first().asMap().keys.map { it.name }.toSet())
     }
 }

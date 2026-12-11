@@ -10,8 +10,10 @@ import androidx.room.RoomDatabase
         PendingProgressEntity::class,
         PendingEpisodeStateEntity::class,
         SyncMetaEntity::class,
+        ShowNotesEntity::class,
+        ArtworkEntity::class,
     ],
-    version = 3,
+    version = 5,
     exportSchema = true,
 )
 abstract class PocketCastsDatabase : RoomDatabase() {
@@ -20,4 +22,6 @@ abstract class PocketCastsDatabase : RoomDatabase() {
     abstract fun pendingProgressDao(): PendingProgressDao
     abstract fun pendingEpisodeStateDao(): PendingEpisodeStateDao
     abstract fun syncMetaDao(): SyncMetaDao
+    abstract fun showNotesDao(): ShowNotesDao
+    abstract fun artworkDao(): ArtworkDao
 }

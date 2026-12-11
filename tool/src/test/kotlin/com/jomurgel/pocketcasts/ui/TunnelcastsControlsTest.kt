@@ -11,12 +11,6 @@ import kotlin.test.assertTrue
 
 class TunnelcastsControlsTest {
     @Test
-    fun toggleLabels() {
-        assertEquals("DOWNLOAD THROUGH TUNNEL: OFF", tunnelToggleLabel(false))
-        assertEquals("DOWNLOAD THROUGH TUNNEL: ON", tunnelToggleLabel(true))
-    }
-
-    @Test
     fun noNoteForOtherShows() {
         assertNull(tunnelEpisodeNote(false, DownloadState.FAILED, "Tunnel download failed: x."))
     }

@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.AuthState
 import com.jomurgel.pocketcasts.data.SignInResult
+import com.jomurgel.pocketcasts.data.runEvery
 import com.jomurgel.pocketcasts.data.api.AuthApi
 import com.jomurgel.pocketcasts.data.api.AuthError
 import com.jomurgel.pocketcasts.data.api.AuthSession
@@ -154,5 +155,20 @@ class AuthRepositoryTest {
 
         assertEquals(1, clears)
         assertEquals("u2", store.cachedAccount())
+    }
+
+    @Test
+    fun `a wipe keeps going past a step that fails, then reports it`() = runTest {
+        val ran = mutableListOf<Int>()
+        val failure = runCatching {
+            runEvery(
+                { ran += 1 },
+                { ran += 2; error("disk full") },
+                { ran += 3 },
+            )
+        }.exceptionOrNull()
+
+        assertEquals(listOf(1, 2, 3), ran)
+        assertEquals("disk full", failure?.message)
     }
 }

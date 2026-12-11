@@ -1,8 +1,5 @@
 package com.jomurgel.pocketcasts.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -18,22 +15,19 @@ import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigSummary
 import com.jomurgel.pocketcasts.tunnel.TunnelBusyException
 import com.jomurgel.pocketcasts.tunnel.TunnelUnavailableException
-import com.thelightphone.sdk.LightScreen
+import com.jomurgel.pocketcasts.ui.components.BarAction
+import com.jomurgel.pocketcasts.ui.components.SectionLabel
+import com.jomurgel.pocketcasts.ui.components.SettingsRow
+import com.jomurgel.pocketcasts.ui.components.SlowIcons
+import com.jomurgel.pocketcasts.ui.components.TopBar
+import com.jomurgel.pocketcasts.ui.theme.SlowStyle
+import com.jomurgel.pocketcasts.ui.theme.SlowText
+import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
-import com.thelightphone.sdk.ui.LightBarButton
-import com.thelightphone.sdk.ui.LightIcons
+import com.thelightphone.sdk.ui.LightScrollBarPosition
 import com.thelightphone.sdk.ui.LightScrollView
-import com.thelightphone.sdk.ui.LightText
-import com.thelightphone.sdk.ui.LightTextVariant
-import com.thelightphone.sdk.ui.LightTheme
-import com.thelightphone.sdk.ui.LightThemeController
-import com.thelightphone.sdk.ui.LightThemeTokens
-import com.thelightphone.sdk.ui.LightTopBar
-import com.thelightphone.sdk.ui.LightTopBarCenter
-import com.thelightphone.sdk.ui.gridUnitsAsDp
-import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -157,7 +151,7 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
 }
 
 class TunnelScreen(sealedActivity: SealedLightActivity) :
-    LightScreen<Unit, TunnelViewModel>(sealedActivity) {
+    SlowcastScreen<TunnelViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<TunnelViewModel>
         get() = TunnelViewModel::class.java
@@ -166,60 +160,64 @@ class TunnelScreen(sealedActivity: SealedLightActivity) :
 
     @Composable
     override fun Content() {
-        val themeColors by LightThemeController.colors.collectAsState()
         val summary by viewModel.summary.collectAsState()
         val test by viewModel.test.collectAsState()
         val confirmRemove by viewModel.confirmRemove.collectAsState()
         val lastImport by viewModel.lastImport.collectAsState()
 
-        LightTheme(colors = themeColors) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .swipeBack { goBack(null) }
-                    .background(LightThemeTokens.colors.background),
-            ) {
-                LightTopBar(
-                    leftButton = LightBarButton.LightIcon(icon = LightIcons.BACK, onClick = { goBack(null) }),
-                    center = LightTopBarCenter.Text("Tunnel"),
-                    rightButton = null,
-                    modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
+        // Laid out like Slowcast's own settings: the same top bar, rows and text styles.
+        Frame(
+            showMiniPlayer = false,
+            topBar = {
+                TopBar(
+                    title = "Tunnel",
+                    left = BarAction.Icon(SlowIcons.BACK, "Back") { goBack(null) },
+                    right = null,
                 )
+            },
+        ) {
+            LightScrollView(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                scrollBarPosition = LightScrollBarPosition.Inside,
+            ) {
+                importMessage(lastImport)?.let { Line(it, secondary = true) }
 
-                LightScrollView(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    importMessage(lastImport)?.let { Line(it, detail = true) }
+                val current = summary
+                if (current == null) {
+                    Line("No config loaded")
+                    Line(
+                        "In Tool Manager, open $TOOL_NAME, upload your WireGuard .conf to " +
+                            "Tunnel config, then press Load config or come back here.",
+                        secondary = true,
+                    )
+                    SettingsRow("Check for upload", viewModel::refresh)
+                } else {
+                    Line("Config loaded")
+                    Line("Uploaded ${formatDate(current.uploadedAtMillis)}", secondary = true)
+                    Line("Server: ${current.endpointHost}", secondary = true)
 
-                    val current = summary
-                    if (current == null) {
-                        Line("No config loaded")
-                        Line(
-                            "In Tool Manager, open $TOOL_NAME, upload your WireGuard .conf to " +
-                                "Tunnel config, then press Load config or come back here.",
-                            detail = true,
-                        )
-                        Action("CHECK FOR UPLOAD") { viewModel.refresh() }
+                    SectionLabel("TEST")
+                    SettingsRow(
+                        label = if (test == TunnelTest.Running) "Testing…" else "Test tunnel",
+                        onClick = viewModel::testTunnel,
+                        enabled = test != TunnelTest.Running,
+                    )
+                    when (val t = test) {
+                        is TunnelTest.Passed -> {
+                            Line("Country: ${t.country}", secondary = true)
+                            Line("City: ${t.city}", secondary = true)
+                            Line("IP: ${t.ip}", secondary = true)
+                        }
+                        is TunnelTest.Failed -> Line(t.message, secondary = true)
+                        else -> Unit
+                    }
+
+                    SectionLabel("CONFIG")
+                    if (confirmRemove) {
+                        SettingsRow("Tap again to remove", viewModel::removeConfig)
+                        SettingsRow("Keep it", viewModel::cancelRemove)
                     } else {
-                        Line("Config loaded")
-                        Line("Uploaded ${formatDate(current.uploadedAtMillis)}", detail = true)
-                        Line("Server: ${current.endpointHost}", detail = true)
-
-                        Action(if (test == TunnelTest.Running) "TESTING…" else "TEST TUNNEL") { viewModel.testTunnel() }
-                        when (val t = test) {
-                            is TunnelTest.Passed -> {
-                                Line("Country: ${t.country}", detail = true)
-                                Line("City: ${t.city}", detail = true)
-                                Line("IP: ${t.ip}", detail = true)
-                            }
-                            is TunnelTest.Failed -> Line(t.message, detail = true)
-                            else -> Unit
-                        }
-
-                        if (confirmRemove) {
-                            Action("TAP AGAIN TO REMOVE") { viewModel.removeConfig() }
-                            Action("KEEP IT") { viewModel.cancelRemove() }
-                        } else {
-                            Action("REMOVE CONFIG") { viewModel.removeConfig() }
-                        }
+                        SettingsRow("Remove config", viewModel::removeConfig)
                     }
                 }
             }
@@ -227,24 +225,12 @@ class TunnelScreen(sealedActivity: SealedLightActivity) :
     }
 
     @Composable
-    private fun Line(text: String, detail: Boolean = false) {
-        LightText(
+    private fun Line(text: String, secondary: Boolean = false) {
+        SlowText(
             text = text,
-            variant = if (detail) LightTextVariant.Detail else LightTextVariant.Copy,
-            lighten = detail,
-            modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.25f.gridUnitsAsDp()),
-        )
-    }
-
-    @Composable
-    private fun Action(label: String, onClick: () -> Unit) {
-        LightText(
-            text = label,
-            variant = LightTextVariant.Heading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .lightClickable(onClick = onClick)
-                .padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
+            style = if (secondary) SlowStyle.META else SlowStyle.TITLE,
+            secondary = secondary,
+            modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 12.lp3Dp()),
         )
     }
 

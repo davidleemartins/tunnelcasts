@@ -79,11 +79,83 @@ class TunnelResumeTest {
                 .build()
         }).build()
 
-    private fun download(client: OkHttpClient, maxResumes: Int = Tunnel.MAX_RESUMES): Long = runBlocking {
+    private fun download(
+        client: OkHttpClient,
+        maxResumes: Int = Tunnel.MAX_RESUMES,
+        maxUnsizedBytes: Long = Tunnel.MAX_UNSIZED_BYTES,
+    ): Long = runBlocking {
         Tunnel.fetchResuming(
             "https://cdn.example/ep.mp3", out, {}, "Test/1.0", {}, { _, _ -> },
-            maxResumes = maxResumes, pauseMs = 0,
+            maxResumes = maxResumes, pauseMs = 0, maxUnsizedBytes = maxUnsizedBytes,
         ) { block -> block(client) }
+    }
+
+    /** Like [client], but the body has no stated size, as a chunked answer wouldn't. */
+    private fun unsizedClient(file: ByteArray, code: Int = 200, headers: Map<String, String> = emptyMap()): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            seen += chain.request()
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message("x")
+                .apply { headers.forEach { (k, v) -> header(k, v) } }
+                .body(Buffer().write(file).asResponseBody(null, -1))
+                .build()
+        }).build()
+
+    @Test
+    fun aDownloadWithNoSizeStopsAtTheCapAndIsNotRetried() {
+        val e = assertFailsWith<TunnelTooLargeException> { download(unsizedClient(file), maxUnsizedBytes = 50_000) }
+        assertTrue(e.message!!.contains("size"))
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun aDownloadWithNoSizeUnderTheCapFinishes() {
+        assertEquals(100_000L, download(unsizedClient(file), maxUnsizedBytes = 100_000))
+        assertContentEquals(file, out.readBytes())
+    }
+
+    @Test
+    fun aResumeThatRunsPastTheFilesTotalIsStopped() {
+        // The first answer breaks at 20,000 bytes. The resume says the file is 50,000 bytes in
+        // all, then sends the other 80,000 with no length of its own.
+        var attempt = 0
+        val client = OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            seen += chain.request()
+            val first = attempt++ == 0
+            val body = if (first) {
+                val source = object : ForwardingSource(Buffer().write(file)) {
+                    var served = 0L
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        if (served >= 20_000) throw IOException("connection reset")
+                        val n = super.read(sink, minOf(byteCount, 20_000 - served))
+                        if (n > 0) served += n
+                        return n
+                    }
+                }
+                source.buffer().asResponseBody(null, file.size.toLong())
+            } else {
+                Buffer().write(file.copyOfRange(20_000, file.size)).asResponseBody(null, -1)
+            }
+            Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(if (first) 200 else 206)
+                .message("x")
+                .header("ETag", "\"v1\"")
+                .apply { if (!first) header("Content-Range", "bytes 20000-49999/50000") }
+                .body(body)
+                .build()
+        }).build()
+        assertFailsWith<TunnelTooLargeException> { download(client) }
+        assertEquals(2, seen.size)
+    }
+
+    @Test
+    fun tooLargeHasItsOwnMessage() {
+        assertTrue(TunnelDownloader.describe(TunnelTooLargeException()).contains("more than the episode's size"))
     }
 
     private val etag = mapOf("ETag" to "\"v1\"")

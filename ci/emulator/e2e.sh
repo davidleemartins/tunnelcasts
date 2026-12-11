@@ -106,8 +106,8 @@ runas ls -l files/shared/tunnel-config
 
 step "Open Tunnelcasts"
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
-$UI wait SETTINGS 60 || fail "home screen didn't show"
-shot 01-home
+$UI wait "Sign in" 60 || fail "sign-in screen didn't show"
+shot 01-sign-in
 
 step "The upload was read and deleted"
 for i in $(seq 20); do
@@ -136,7 +136,7 @@ cp "$OUT/.stored" "$OUT/.stored-copy"
 rm "$OUT/.stored"
 
 step "Tunnel screen"
-$UI tap SETTINGS
+# Signed out, Slowcast opens on its sign-in screen; Tunnelcasts adds TUNNEL to its top bar.
 $UI tap TUNNEL
 $UI wait "Config loaded" 30 || fail "Tunnel screen doesn't show the config"
 $UI wait "Server: " 5
@@ -145,15 +145,15 @@ $UI wait "Loaded the uploaded config" 5 || echo "(import message not shown; it m
 shot 02-tunnel-loaded
 
 step "Test tunnel"
-$UI tap "TEST TUNNEL"
+$UI tap "Test tunnel"
 $UI wait "Country: " 90 || fail "test tunnel didn't pass"
 country=$($UI wait "Country: " 1); city=$($UI wait "City: " 1); ip=$($UI wait "IP: " 1)
 echo "$country / $city / $ip" | tee "$OUT/probe.txt"
 shot 03-tunnel-tested
 
 step "Remove config"
-$UI tap "REMOVE CONFIG"
-$UI tap "TAP AGAIN TO REMOVE"
+$UI tap "Remove config"
+$UI tap "Tap again to remove"
 $UI wait "No config loaded" 20 || fail "config still shown after removing"
 shot 04-removed
 sleep 2
@@ -163,7 +163,7 @@ sleep 2
 step "The old encrypted file is useless once its key is gone"
 runas_write files/tunnel/config.tcc < "$OUT/.stored-copy"
 rm "$OUT/.stored-copy"
-$UI tap "CHECK FOR UPLOAD"
+$UI tap "Check for upload"
 sleep 3
 $UI wait "No config loaded" 10 || fail "an old file opened after its key was deleted"
 runas rm files/tunnel/config.tcc
