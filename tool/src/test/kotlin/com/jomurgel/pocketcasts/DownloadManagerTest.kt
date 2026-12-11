@@ -183,6 +183,9 @@ class DownloadManagerTest {
         manager.enqueue("e2")
         awaitState("e1", DownloadState.DOWNLOADING)
         awaitState("e2", DownloadState.QUEUED)
+        // DOWNLOADING is set before the request reaches the engine, so on a busy
+        // machine a cancel right away can land before anything was asked for.
+        awaitUntil("e1 requested") { asked.get() == 1 }
 
         manager.cancelInFlight()
         serve.complete(Unit)
