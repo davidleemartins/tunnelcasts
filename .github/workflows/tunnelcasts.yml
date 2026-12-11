@@ -46,7 +46,11 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      # The MIT-licensed cache. The default in v6 is a closed-source one under
+      # Gradle's own terms of use.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
 
       - name: Unit tests, lint and APKs
         run: >
@@ -80,7 +84,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
 
       - name: Install WireGuard tools
         run: sudo apt-get update -q && sudo apt-get install -y -q wireguard-tools
@@ -272,7 +278,9 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+        with:
+          cache-provider: basic
 
       - name: Enable KVM
         run: |
