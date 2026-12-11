@@ -1,9 +1,10 @@
 package com.jomurgel.pocketcasts
 
+import com.jomurgel.pocketcasts.data.EpisodeFilter
 import com.jomurgel.pocketcasts.data.EpisodeSort
+import com.jomurgel.pocketcasts.data.EpisodeView
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PlayStatus
-import com.jomurgel.pocketcasts.ui.EpisodeFilter
 import com.jomurgel.pocketcasts.ui.arrangeEpisodes
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -30,7 +31,7 @@ class EpisodeArrangementTest {
     )
 
     private fun arranged(sort: EpisodeSort, showArchived: Boolean = false, filter: EpisodeFilter = EpisodeFilter.ALL) =
-        arrangeEpisodes(episodes, filter, sort, showArchived).map { it.uuid }
+        arrangeEpisodes(episodes, EpisodeView(sort, showArchived, filter)).map { it.uuid }
 
     @Test
     fun `release date both ways`() {
@@ -57,7 +58,7 @@ class EpisodeArrangementTest {
             episode("new", "Same", publishedAt = 2, durationSec = 60),
         )
         EpisodeSort.entries.filter { it != EpisodeSort.RELEASED_ASC }.forEach { sort ->
-            assertEquals(listOf("new", "old"), arrangeEpisodes(tied, EpisodeFilter.ALL, sort, false).map { it.uuid }, "$sort")
+            assertEquals(listOf("new", "old"), arrangeEpisodes(tied, EpisodeView(sort, showArchived = false, filter = EpisodeFilter.ALL)).map { it.uuid }, "$sort")
         }
     }
 
@@ -76,7 +77,7 @@ class EpisodeArrangementTest {
         )
         assertEquals(
             listOf("p", "q"),
-            arrangeEpisodes(withStates, EpisodeFilter.IN_PROGRESS, EpisodeSort.DURATION_DESC, false).map { it.uuid },
+            arrangeEpisodes(withStates, EpisodeView(EpisodeSort.DURATION_DESC, showArchived = false, filter = EpisodeFilter.IN_PROGRESS)).map { it.uuid },
         )
     }
 

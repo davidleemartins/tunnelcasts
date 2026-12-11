@@ -1,8 +1,9 @@
 package com.jomurgel.pocketcasts.data
 
+import com.jomurgel.pocketcasts.data.api.AuthApi
 import com.jomurgel.pocketcasts.data.api.AuthError
 import com.jomurgel.pocketcasts.data.api.AuthSession
-import com.jomurgel.pocketcasts.data.api.AuthApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -89,4 +90,23 @@ class AuthRepository(
         tokenStore.expire()
         _authState.value = AuthState.SignedOut
     }
+}
+
+/**
+ * Runs every step, in order, even when one fails, then rethrows the first
+ * failure. A wipe that stopped at its first hiccup would leave the rest of the
+ * account behind while the screen says signed out.
+ */
+internal suspend fun runEvery(vararg steps: suspend () -> Unit) {
+    var first: Throwable? = null
+    for (step in steps) {
+        try {
+            step()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (first == null) first = failure
+        }
+    }
+    first?.let { throw it }
 }

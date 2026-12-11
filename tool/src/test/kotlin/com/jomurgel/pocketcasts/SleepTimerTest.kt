@@ -20,7 +20,7 @@ class SleepTimerTest {
             timer = timer.next(nowMs = 1_000)
             seen += timer.label(nowMs = 1_000)
         }
-        assertEquals(listOf("SLEEP 15:00", "SLEEP 30:00", "SLEEP 60:00", "SLEEP END", "SLEEP OFF", "SLEEP 15:00"), seen)
+        assertEquals(listOf("15:00", "30:00", "60:00", "END", "OFF", "15:00"), seen)
     }
 
     @Test
@@ -34,15 +34,15 @@ class SleepTimerTest {
     fun `remaining time counts down and never goes below zero`() {
         val timer = SleepTimer.Off.next(nowMs = 0)
         assertEquals(15 * minute - 20_000, timer.remainingMs(nowMs = 20_000))
-        assertEquals("SLEEP 14:40", timer.label(nowMs = 20_000))
+        assertEquals("14:40", timer.label(nowMs = 20_000))
         assertEquals(0L, timer.remainingMs(nowMs = 20 * minute))
-        assertEquals("SLEEP 0:00", timer.label(nowMs = 20 * minute))
+        assertEquals("0:00", timer.label(nowMs = 20 * minute))
     }
 
     @Test
     fun `the last seconds round up so it never reads zero while running`() {
         val timer = SleepTimer.Off.next(nowMs = 0)
-        assertEquals("SLEEP 0:01", timer.label(nowMs = 15 * minute - 400))
+        assertEquals("0:01", timer.label(nowMs = 15 * minute - 400))
     }
 
     @Test

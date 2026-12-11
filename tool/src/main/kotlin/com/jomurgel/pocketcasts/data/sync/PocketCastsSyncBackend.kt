@@ -3,6 +3,7 @@ package com.jomurgel.pocketcasts.data.sync
 import com.jomurgel.pocketcasts.data.api.PocketCastsSyncApi
 import com.jomurgel.pocketcasts.data.api.UpNextBodyDto
 import com.jomurgel.pocketcasts.data.api.UpNextChangeDto
+import com.jomurgel.pocketcasts.data.api.UpNextReplaceEpisodeDto
 import com.jomurgel.pocketcasts.data.api.EpisodeRecordDto
 import com.jomurgel.pocketcasts.data.api.RecordDto
 import com.jomurgel.pocketcasts.data.api.SyncUpdateRequestDto
@@ -59,6 +60,9 @@ class PocketCastsSyncBackend(
                             url = it.audioUrl,
                             podcast = it.podcastUuid,
                             published = it.publishedIso,
+                            episodes = it.episodes?.map { episode ->
+                                UpNextReplaceEpisodeDto(episode.uuid, episode.title, episode.audioUrl, episode.podcastUuid)
+                            },
                         )
                     },
                 ),
@@ -159,6 +163,8 @@ class PocketCastsSyncBackend(
             },
         )
     }
+
+    override suspend fun unsubscribe(podcastUuid: String) = api.unsubscribe(podcastUuid)
 
     override suspend fun fetchInProgress(): List<RemoteEpisodeState> =
         api.inProgress().episodes.mapNotNull { state ->

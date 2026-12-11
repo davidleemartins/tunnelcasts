@@ -1,17 +1,12 @@
 package com.jomurgel.pocketcasts.ui
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.jomurgel.pocketcasts.data.DownloadManager
 import com.jomurgel.pocketcasts.data.TunnelShows
 import com.jomurgel.pocketcasts.data.db.DownloadState
@@ -19,42 +14,36 @@ import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.playback.NowPlaying
 import com.jomurgel.pocketcasts.tunnel.AdCheckRecord
 import com.jomurgel.pocketcasts.tunnel.AdResult
-import com.thelightphone.sdk.ui.LightText
-import com.thelightphone.sdk.ui.LightTextVariant
-import com.thelightphone.sdk.ui.gridUnitsAsDp
-import com.thelightphone.sdk.ui.lightClickable
+import com.jomurgel.pocketcasts.ui.components.RowEnd
+import com.jomurgel.pocketcasts.ui.components.SectionLabel
+import com.jomurgel.pocketcasts.ui.components.SettingsRow
+import com.jomurgel.pocketcasts.ui.theme.SlowStyle
+import com.jomurgel.pocketcasts.ui.theme.SlowText
+import com.jomurgel.pocketcasts.ui.theme.lp3Dp
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-// Tunnelcasts' additions to Slowcast's show, episode and player screens. Each screen calls in here with
-// one line, so upstream changes to those screens merge cleanly.
+// Tunnelcasts' additions to Slowcast's show settings, show, episode and player screens. Each screen
+// calls in here with one line, so upstream changes to those screens merge cleanly. They use
+// Slowcast's own rows and text styles, so they look like the rest of the screen.
 
-/** The show's "Download through tunnel" switch, under SORT on the episode list. Off by default. */
+/** The show's "Download through tunnel" switch, in its own section of the show's settings. Off by default. */
 @Composable
 fun TunnelShowToggle(shows: TunnelShows, podcastUuid: String) {
     val tunneled by remember(podcastUuid) { shows.tunneled(podcastUuid) }.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val on = tunneled ?: return
-    // Same look and size as the list's other controls.
-    LightText(
-        text = tunnelToggleLabel(on),
-        variant = LightTextVariant.Detail,
-        lighten = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .lightClickable { scope.launch { shows.setTunneled(podcastUuid, !on) } }
-            .heightIn(min = 48.dp)
-            .wrapContentHeight(Alignment.CenterVertically)
-            .padding(horizontal = 1f.gridUnitsAsDp()),
+    SectionLabel("TUNNEL")
+    SettingsRow(
+        label = "Download through tunnel",
+        onClick = { scope.launch { shows.setTunneled(podcastUuid, !on) } },
+        end = RowEnd.Toggle(on),
     )
 }
 
-internal fun tunnelToggleLabel(on: Boolean) =
-    if (on) "DOWNLOAD THROUGH TUNNEL: ON" else "DOWNLOAD THROUGH TUNNEL: OFF"
-
 /**
  * On the episode screen of a tunnel show: why its last tunnel download failed, a reminder that it
- * plays only after it's downloaded, and what the ad check found, with DOWNLOAD AGAIN when the
+ * plays only after it's downloaded, and what the ad check found, with "Download again" when the
  * download has ads. Nothing for other shows.
  */
 @Composable
@@ -63,40 +52,39 @@ fun TunnelEpisodeNote(shows: TunnelShows, episode: EpisodeEntity, downloads: Dow
     val failure by remember(episode.uuid) { shows.failure(episode.uuid) }.collectAsState(initial = null)
     val adCheck by remember(episode.uuid) { shows.adCheck(episode.uuid) }.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
-    val padding = Modifier.padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.25f.gridUnitsAsDp())
-    tunnelEpisodeNote(tunneled, episode.downloadState, failure)?.let {
-        LightText(text = it, variant = LightTextVariant.Detail, lighten = true, modifier = padding)
-    }
+    tunnelEpisodeNote(tunneled, episode.downloadState, failure)?.let { Note(it) }
     val shownCheck = adCheck.takeIf { tunneled && episode.downloadState == DownloadState.DONE }
-    adCheckNote(shownCheck)?.let {
-        LightText(text = it, variant = LightTextVariant.Detail, lighten = true, modifier = padding)
-    }
+    adCheckNote(shownCheck)?.let { Note(it) }
     if (shownCheck?.result == AdResult.HAS_ADS) {
-        LightText(
-            text = "DOWNLOAD AGAIN",
-            variant = LightTextVariant.Detail,
-            modifier = Modifier
-                .fillMaxWidth()
-                .lightClickable {
-                    scope.launch {
-                        downloads.delete(episode.uuid)
-                        downloads.enqueue(episode.uuid)
-                    }
+        SettingsRow(
+            label = "Download again",
+            onClick = {
+                scope.launch {
+                    downloads.delete(episode.uuid)
+                    downloads.enqueue(episode.uuid)
                 }
-                .heightIn(min = 48.dp)
-                .wrapContentHeight(Alignment.CenterVertically)
-                .padding(horizontal = 1f.gridUnitsAsDp()),
+            },
         )
     }
 }
 
-/** "has ads" or "ad-free" under a tunnel download's row in the episode list. */
 @Composable
-fun TunnelAdMark(episode: EpisodeEntity) {
-    if (episode.downloadState != DownloadState.DONE) return
-    val shows = com.jomurgel.pocketcasts.TunnelcastsGraph.tunnelShowsIfRunning() ?: return
+private fun Note(text: String) {
+    SlowText(
+        text = text,
+        style = SlowStyle.META,
+        secondary = true,
+        modifier = Modifier.padding(start = 40.lp3Dp(), end = 80.lp3Dp(), top = 20.lp3Dp()),
+    )
+}
+
+/** "has ads" or "ad-free" under a tunnel download's row on the show's screen, or null. */
+@Composable
+fun tunnelAdMark(episode: EpisodeEntity): String? {
+    if (episode.downloadState != DownloadState.DONE) return null
+    val shows = com.jomurgel.pocketcasts.TunnelcastsGraph.tunnelShowsIfRunning() ?: return null
     val adCheck by remember(episode.uuid) { shows.adCheck(episode.uuid) }.collectAsState(initial = null)
-    adMark(adCheck)?.let { LightText(text = it, variant = LightTextVariant.Detail, lighten = true) }
+    return adMark(adCheck)
 }
 
 internal fun adMark(record: AdCheckRecord?): String? = when (record?.result) {
@@ -146,13 +134,13 @@ fun TunnelPlayerNote(shows: TunnelShows, nowPlaying: NowPlaying?) {
         if (podcastUuid == null) flowOf(false) else shows.tunneled(podcastUuid)
     }.collectAsState(initial = false)
     tunnelPlayerNote(tunneled, nowPlaying)?.let {
-        LightText(text = it, variant = LightTextVariant.Detail)
+        SlowText(it, SlowStyle.META, secondary = true, modifier = Modifier.padding(top = 12.lp3Dp()))
     }
 }
 
 internal fun tunnelPlayerNote(tunneled: Boolean, nowPlaying: NowPlaying?): String? =
     if (tunneled && nowPlaying != null && !nowPlaying.fromDownload) {
-        "This show downloads through the tunnel, so this episode plays only after it's downloaded. Tap DOWNLOAD."
+        "This show downloads through the tunnel, so this episode plays only after it's downloaded. Download it from the menu."
     } else {
         null
     }

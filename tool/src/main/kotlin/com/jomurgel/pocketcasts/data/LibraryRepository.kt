@@ -19,9 +19,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 sealed interface RefreshState {
@@ -43,9 +45,21 @@ class LibraryRepository(
     private val now: () -> Long = { System.currentTimeMillis() },
     /** Drops per-show display choices for shows that left the subscription list. */
     private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
+    /** Cleans up what a show keeps outside the database once it's gone. */
+    private val onShowRemoved: suspend (podcastUuid: String) -> Unit = {},
+    /**
+     * Whether the connection is unmetered. Every show's whole catalog can run
+     * to many MB, so that fallback waits for Wi-Fi.
+     */
+    private val unmetered: () -> Boolean = { true },
 ) {
     val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
+    val inProgressCount: Flow<Int> = episodeDao.observeInProgressCount()
+    val starred: Flow<List<EpisodeEntity>> = episodeDao.observeStarred()
+    val starredCount: Flow<Int> = episodeDao.observeStarredCount()
+
+    fun observeEpisodes(uuids: List<String>): Flow<List<EpisodeEntity>> = episodeDao.observeMany(uuids)
     val badgeStats: Flow<List<PodcastBadgeStats>> = episodeDao.observeBadgeStats()
 
     fun episodesFor(podcastUuid: String): Flow<List<EpisodeEntity>> =
@@ -76,6 +90,10 @@ class LibraryRepository(
     fun observeEpisode(uuid: String): Flow<EpisodeEntity?> = episodeDao.observe(uuid)
 
     suspend fun podcastTitle(uuid: String): String = podcastDao.get(uuid)?.title ?: ""
+
+    /** When a refresh last finished cleanly. Kept with the account, so sign-out clears it. */
+    // Room re-emits on any write to sync_meta, which Up Next makes on every edit and sync; only a new time counts.
+    val refreshedAt: Flow<Long?> = syncMetaDao.observe(KEY_REFRESHED_AT).map { it?.toLongOrNull() }.distinctUntilChanged()
 
     private val _refreshState = MutableStateFlow<RefreshState>(RefreshState.Idle)
     val refreshState: StateFlow<RefreshState> = _refreshState.asStateFlow()
@@ -124,6 +142,7 @@ class LibraryRepository(
         val removedUuids = podcastDao.allUuids().filterNot { it in keepUuids }
         removedUuids.forEach { uuid ->
             episodeDao.downloadedFilePaths(uuid).forEach { path -> File(path).delete() }
+            onShowRemoved(uuid)
         }
         // Files and rows go together. An empty list is a real "no
         // subscriptions": a malformed response fails to parse instead.
@@ -150,13 +169,19 @@ class LibraryRepository(
         // changes in the overlap are applied twice, which is harmless.
         val watermark = syncMetaDao.get(KEY_EPISODE_WATERMARK)?.toLongOrNull()
 
+        // With "what's new" unanswered, every known show would need its whole
+        // catalog. On mobile data they keep what's saved, and the next refresh asks again.
+        val keepSaved = updates == null && !unmetered()
+
         // A single podcast failing shouldn't sink the whole refresh; remember
         // the failure, keep going.
         var failures = 0
         subscriptions.forEach { podcast ->
             val isNew = podcast.uuid !in known
             val fresh = updates?.get(podcast.uuid)
-            if (isNew || updates == null || fresh?.complete == false) {
+            if (!isNew && keepSaved) {
+                podcastDao.updateSubscription(podcast.uuid, podcast.title, podcast.author, timestamp, podcast.dateAddedMs)
+            } else if (isNew || updates == null || fresh?.complete == false) {
                 val episodes = try {
                     backend.fetchEpisodes(podcast.uuid)
                 } catch (error: SyncException) {
@@ -218,8 +243,12 @@ class LibraryRepository(
 
         _refreshState.value = when {
             failures > 0 -> RefreshState.Failed("$failures show(s) failed to refresh")
+            keepSaved -> RefreshState.Failed("Couldn't check for new episodes. Showing saved library.")
             changesFailed -> RefreshState.Failed("Played and archived changes didn't sync. Try again.")
             else -> RefreshState.Idle
+        }
+        if (_refreshState.value == RefreshState.Idle) {
+            syncMetaDao.put(SyncMetaEntity(KEY_REFRESHED_AT, timestamp.toString()))
         }
     }
 
@@ -238,6 +267,24 @@ class LibraryRepository(
             ),
         )
         episodeDao.upsertCatalog(episodes.map { it.toEntity() })
+    }
+
+    /**
+     * Leaves the show on the account first. Only once the server agrees do its
+     * episodes, downloads, notes and per-show choices go from the phone, so a
+     * failure changes nothing. Up Next is left as the server has it.
+     */
+    suspend fun unsubscribe(podcastUuid: String): Boolean {
+        try {
+            backend.unsubscribe(podcastUuid)
+        } catch (_: SyncException) {
+            return false
+        }
+        episodeDao.downloadedFilePaths(podcastUuid).forEach { path -> File(path).delete() }
+        podcastDao.delete(podcastUuid)
+        onShowRemoved(podcastUuid)
+        pruneShowPrefs(podcastDao.allUuids().toSet())
+        return true
     }
 
     fun clearRefreshError() {
@@ -263,4 +310,5 @@ private fun RemoteEpisode.toEntity() = EpisodeEntity(
 )
 
 private const val KEY_EPISODE_WATERMARK = "episode_changes_watermark"
+private const val KEY_REFRESHED_AT = "library_refreshed_at"
 private const val WATERMARK_MARGIN_MS = 10 * 60 * 1000L

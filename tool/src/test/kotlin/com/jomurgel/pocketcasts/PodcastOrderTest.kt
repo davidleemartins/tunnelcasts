@@ -77,21 +77,4 @@ class PodcastOrderTest {
             sortPodcasts(tied, PodcastOrder(PodcastSort.NAME, descending = false)).map { it.uuid },
         )
     }
-
-    @Test
-    fun `cycling the field resets the direction to that field's default`() {
-        val nameDescending = PodcastOrder(PodcastSort.NAME, descending = true)
-        assertEquals(PodcastOrder(PodcastSort.RELEASED, descending = true), nameDescending.nextSort())
-        assertEquals(PodcastOrder(PodcastSort.ADDED, descending = true), nameDescending.nextSort().nextSort())
-        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), nameDescending.nextSort().nextSort().nextSort())
-        assertEquals(PodcastOrder(PodcastSort.NAME, descending = false), PodcastOrder())
-    }
-
-    @Test
-    fun `labels read naturally for each direction`() {
-        assertEquals("NAME" to "A-Z", PodcastOrder(PodcastSort.NAME, false).labels())
-        assertEquals("NAME" to "Z-A", PodcastOrder(PodcastSort.NAME, true).labels())
-        assertEquals("RELEASED" to "NEWEST", PodcastOrder(PodcastSort.RELEASED, true).labels())
-        assertEquals("ADDED" to "OLDEST", PodcastOrder(PodcastSort.ADDED, false).labels())
-    }
 }

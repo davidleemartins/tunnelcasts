@@ -32,6 +32,12 @@ object Tunnel {
     const val MAX_RESUMES = 3
 
     /**
+     * The most a download may run to when the server doesn't say its size, the same cap Slowcast
+     * puts on its own downloads. One that says its size stops if it sends more than that.
+     */
+    const val MAX_UNSIZED_BYTES = 2L * 1024 * 1024 * 1024
+
+    /**
      * One WireGuard session at a time. The VPN server keeps one session per key and sends its
      * replies to the newest, so a second session with the same key would take the first one's
      * replies away from it. Downloads and lookups wait their turn; "Test tunnel" doesn't wait,
@@ -104,6 +110,7 @@ object Tunnel {
         onProgress: (downloaded: Long, total: Long?) -> Unit,
         maxResumes: Int = MAX_RESUMES,
         pauseMs: Long = 2_000,
+        maxUnsizedBytes: Long = MAX_UNSIZED_BYTES,
         session: suspend ((OkHttpClient) -> Long) -> Long,
     ): Long {
         val state = DownloadState()
@@ -114,7 +121,7 @@ object Tunnel {
         while (true) {
             val before = state.written
             try {
-                return session { client -> transfer(client, url, outFile, userAgent, state, onAddresses, onProgress) }
+                return session { client -> transfer(client, url, outFile, userAgent, state, onAddresses, onProgress, maxUnsizedBytes) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: TunnelHttpException) {
@@ -129,9 +136,10 @@ object Tunnel {
         }
     }
 
-    /** A certificate or host name problem won't go away by asking again. */
+    /** A certificate or host name problem won't go away by asking again, and nor will an endless file. */
     private fun worthResuming(e: IOException): Boolean =
-        e !is SSLHandshakeException && e !is SSLPeerUnverifiedException && e !is UnknownHostException
+        e !is SSLHandshakeException && e !is SSLPeerUnverifiedException && e !is UnknownHostException &&
+            e !is TunnelTooLargeException
 
     /** One attempt: asks for the rest of the file if it can, otherwise the whole of it. */
     internal fun transfer(
@@ -142,6 +150,7 @@ object Tunnel {
         state: DownloadState,
         onAddresses: (List<String>) -> Unit,
         onProgress: (downloaded: Long, total: Long?) -> Unit,
+        maxUnsizedBytes: Long = MAX_UNSIZED_BYTES,
     ): Long {
         val request = Request.Builder().url(url)
             .apply { userAgent?.let { header("User-Agent", it) } }
@@ -173,6 +182,8 @@ object Tunnel {
                         if (n == -1) break
                         out.write(buffer, 0, n)
                         state.written += n
+                        // More than the server said, or past the cap when it said nothing: stop.
+                        if (state.written > (state.total ?: maxUnsizedBytes)) throw TunnelTooLargeException()
                         onProgress(state.written, state.total)
                     }
                 }
@@ -293,6 +304,9 @@ class TunnelUnavailableException(cause: IOException) : IOException(
 
 /** The server answered through the tunnel, but not with the file. */
 class TunnelHttpException(val code: Int) : IOException("HTTP $code")
+
+/** The server sent more than the episode's size, or no size and more than the cap. */
+class TunnelTooLargeException : IOException("more than the episode's size")
 
 /** One WireGuard session with its own TCP/IP stack, DNS and OkHttp client. */
 internal class TunnelSession(config: WgConfig, private val log: (String) -> Unit = {}) : Closeable {

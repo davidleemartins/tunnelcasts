@@ -76,6 +76,10 @@ interface PodcastDao {
 
     @Query("SELECT uuid FROM podcasts")
     suspend fun allUuids(): List<String>
+
+    /** Its episodes, show notes and cover record go with it (foreign key cascades). */
+    @Query("DELETE FROM podcasts WHERE uuid = :uuid")
+    suspend fun delete(uuid: String)
 }
 
 @Dao
@@ -84,11 +88,27 @@ interface EpisodeDao {
     @Query("SELECT * FROM episodes WHERE podcast_uuid = :podcastUuid ORDER BY published_at DESC")
     fun observeByPodcast(podcastUuid: String): Flow<List<EpisodeEntity>>
 
+    /** Started and not finished. Archived ones were put aside on purpose, so they stay out. */
     @Query(
-        "SELECT * FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} " +
-            "ORDER BY position_updated_at DESC LIMIT :limit",
+        "SELECT * FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} AND is_archived = 0 " +
+            "ORDER BY position_updated_at DESC",
     )
-    fun observeInProgress(limit: Int = 20): Flow<List<EpisodeEntity>>
+    fun observeInProgress(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT COUNT(*) FROM episodes WHERE play_status = ${PlayStatus.IN_PROGRESS} AND is_archived = 0")
+    fun observeInProgressCount(): Flow<Int>
+
+    @Query("SELECT * FROM episodes WHERE starred = 1 ORDER BY published_at DESC")
+    fun observeStarred(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT COUNT(*) FROM episodes WHERE starred = 1")
+    fun observeStarredCount(): Flow<Int>
+
+    @Query("SELECT * FROM episodes WHERE download_state = ${DownloadState.DONE} ORDER BY published_at DESC")
+    fun observeDownloaded(): Flow<List<EpisodeEntity>>
+
+    @Query("SELECT * FROM episodes WHERE uuid IN (:uuids)")
+    fun observeMany(uuids: List<String>): Flow<List<EpisodeEntity>>
 
     @Query("SELECT * FROM episodes WHERE uuid = :uuid")
     suspend fun get(uuid: String): EpisodeEntity?
@@ -133,6 +153,13 @@ interface EpisodeDao {
     )
     suspend fun updateLocalProgress(uuid: String, positionSec: Long, playStatus: Int, updatedAt: Long)
 
+    /** Several finished at once, each at its own end. */
+    @Query(
+        "UPDATE episodes SET position_sec = duration_sec, play_status = ${PlayStatus.COMPLETE}, " +
+            "position_updated_at = :updatedAt WHERE uuid IN (:uuids)",
+    )
+    suspend fun markCompleted(uuids: List<String>, updatedAt: Long)
+
     @Query(
         "UPDATE episodes SET download_state = :state, download_progress = :progress, " +
             "file_path = :filePath WHERE uuid = :uuid",
@@ -161,7 +188,10 @@ interface EpisodeDao {
         }
     }
 
-    /** Home badges for every subscribed show; the (podcast_uuid, published_at) index covers both subqueries. */
+    /**
+     * Home badges for every subscribed show. The (podcast_uuid, is_archived, play_status) index
+     * answers the unfinished count, (podcast_uuid, published_at) the newest episode.
+     */
     @Query(
         "SELECT p.uuid AS podcast_uuid, " +
             "(SELECT COUNT(*) FROM episodes e WHERE e.podcast_uuid = p.uuid " +
@@ -243,12 +273,40 @@ interface PendingProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: PendingProgressEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<PendingProgressEntity>)
+
     @Query("SELECT * FROM pending_progress ORDER BY queued_at ASC")
     suspend fun all(): List<PendingProgressEntity>
 
     /** Delete only if the row hasn't been replaced by a newer update since. */
     @Query("DELETE FROM pending_progress WHERE episode_uuid = :episodeUuid AND queued_at = :queuedAt")
     suspend fun delete(episodeUuid: String, queuedAt: Long)
+}
+
+@Dao
+interface ShowNotesDao {
+
+    @Query("SELECT * FROM show_notes WHERE episode_uuid = :episodeUuid")
+    suspend fun get(episodeUuid: String): ShowNotesEntity?
+
+    // Nothing references show_notes, so a replace here can't cascade anywhere.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ShowNotesEntity)
+}
+
+@Dao
+interface ArtworkDao {
+
+    @Query("SELECT * FROM artwork WHERE podcast_uuid = :podcastUuid")
+    suspend fun get(podcastUuid: String): ArtworkEntity?
+
+    // Nothing references artwork, so a replace here can't cascade anywhere.
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: ArtworkEntity)
+
+    @Query("DELETE FROM artwork")
+    suspend fun deleteAll()
 }
 
 @Dao

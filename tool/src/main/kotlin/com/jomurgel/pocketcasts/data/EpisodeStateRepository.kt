@@ -6,6 +6,8 @@ import com.jomurgel.pocketcasts.data.db.PendingEpisodeStateEntity
 import com.jomurgel.pocketcasts.data.sync.RemoteEpisodeFlagChange
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Archive/starred flags: local write plus an outbox row, drained to
@@ -32,11 +34,20 @@ class EpisodeStateRepository(
         schedulePush()
     }
 
+    /** One merge at a time: star and archive tapped together would otherwise each overwrite the other. */
+    private val merging = Mutex()
+
+    /**
+     * Folds a flag into the episode's pending row. The new stamp is always
+     * later than the old one, even within a millisecond: drain deletes a row
+     * only if its stamp is the one it pushed, and a tie would delete the
+     * newer change unsent.
+     */
     private suspend fun merge(
         episodeUuid: String,
         podcastUuid: String,
         transform: (PendingEpisodeStateEntity) -> PendingEpisodeStateEntity,
-    ) {
+    ) = merging.withLock {
         val base = pendingDao.get(episodeUuid) ?: PendingEpisodeStateEntity(
             episodeUuid = episodeUuid,
             podcastUuid = podcastUuid,
@@ -44,7 +55,7 @@ class EpisodeStateRepository(
             starred = null,
             queuedAt = 0,
         )
-        pendingDao.upsert(transform(base).copy(queuedAt = now()))
+        pendingDao.upsert(transform(base).copy(queuedAt = maxOf(now(), base.queuedAt + 1)))
     }
 
     /** Push all pending flags in one request. */

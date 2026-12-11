@@ -41,6 +41,8 @@ class FakeSyncMetaDao : SyncMetaDao {
 }
 
 private class FakeQueueBackend : SyncBackend {
+    override suspend fun unsubscribe(podcastUuid: String) = Unit
+
     var lastWatermark: Long? = null
     var lastChanges: List<RemoteQueueChange> = emptyList()
     var response: RemoteQueueResult = RemoteQueueResult(0, null)
@@ -223,4 +225,115 @@ class UpNextQueueTest {
         assertEquals(emptyList(), uuids())
         assertEquals(emptyMap(), dao.store.value)
     }
+
+    @Test
+    fun `two syncs at once run one after the other, so an edit made between them still goes out`() = runTest {
+        queue.playLast(item("a"))
+        queue.playLast(item("b"))
+        backend.answer = CompletableDeferred()
+        backend.response = RemoteQueueResult(5, listOf(remoteEp("a"), remoteEp("b")))
+
+        val first = launch { queue.sync() }
+        runCurrent()
+        val second = launch { queue.sync() }
+        runCurrent()
+        queue.playLast(item("c"))
+        backend.answer!!.complete(Unit)
+        first.join()
+        second.join()
+
+        assertEquals(2, backend.syncCalls)
+        assertEquals(listOf("c"), backend.lastChanges.map { it.episodeUuid })
+        assertEquals(emptyList(), dao.store.value["up_next_changes"]?.let { decodeChanges(it) }.orEmpty())
+    }
+
+    @Test
+    fun `an edit made while a sync is out stays in the queue when the answer lands`() = runTest {
+        queue.playLast(item("a"))
+        backend.answer = CompletableDeferred()
+        backend.response = RemoteQueueResult(5, listOf(remoteEp("a")))
+
+        val syncing = launch { queue.sync() }
+        runCurrent()
+        queue.playLast(item("b"))
+        queue.playNext(item("c"))
+        backend.answer!!.complete(Unit)
+        syncing.join()
+
+        assertEquals(listOf("a", "c", "b"), uuids())
+    }
+
+    @Test
+    fun `moving to the top an episode that's no longer queued changes nothing`() = runTest {
+        listOf("a", "b").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveToTop("gone")
+
+        assertEquals(listOf("a", "b"), uuids())
+        queue.sync()
+        assertEquals(emptyList(), backend.lastChanges)
+    }
+
+    @Test
+    fun `moving up and down reorders upcoming episodes and records the full order`() = runTest {
+        listOf("a", "b", "c", "d").forEach { queue.playLast(item(it)) }
+
+        queue.moveUp("c")
+        assertEquals(listOf("a", "c", "b", "d"), uuids())
+        queue.moveDown("c")
+        assertEquals(listOf("a", "b", "c", "d"), uuids())
+
+        queue.sync()
+        val replace = backend.lastChanges.single()
+        assertEquals(QueueAction.REPLACE, replace.action)
+        assertEquals(listOf("a", "b", "c", "d"), replace.episodes?.map { it.uuid })
+    }
+
+    @Test
+    fun `the episode playing can't be moved, or passed`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveUp("b")
+        queue.moveDown("a")
+        queue.moveDown("c")
+
+        assertEquals(listOf("a", "b", "c"), uuids())
+        queue.sync()
+        assertEquals(emptyList(), backend.lastChanges)
+    }
+
+    @Test
+    fun `only the latest full order is sent, with whatever came after it`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        backend.throwOnSync = true
+        queue.sync()
+
+        queue.moveDown("b")
+        queue.moveUp("b")
+        queue.moveDown("b")
+        queue.playLast(item("d"))
+        backend.throwOnSync = false
+        queue.sync()
+
+        val sent = backend.lastChanges
+        assertEquals(listOf(QueueAction.REPLACE, QueueAction.PLAY_LAST), sent.map { it.action })
+        assertEquals(listOf("a", "c", "b"), sent[0].episodes?.map { it.uuid })
+    }
+
+    @Test
+    fun `moving to the top still goes as a remove and a play next`() = runTest {
+        listOf("a", "b", "c").forEach { queue.playLast(item(it)) }
+        queue.sync()
+
+        queue.moveToTop("c")
+        queue.sync()
+
+        assertEquals(listOf("a", "c", "b"), uuids())
+        assertEquals(listOf(QueueAction.REMOVE, QueueAction.PLAY_NEXT), backend.lastChanges.map { it.action })
+    }
 }
+
+private fun decodeChanges(json: String): List<Any> =
+    kotlinx.serialization.json.Json.parseToJsonElement(json).let { it as kotlinx.serialization.json.JsonArray }.toList()

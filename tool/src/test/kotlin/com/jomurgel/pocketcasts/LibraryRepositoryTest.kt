@@ -18,6 +18,7 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -40,6 +41,14 @@ private class FakeBackend(
     var changesWatermark: Long = 9_000_000,
     var changesError: SyncException? = null,
 ) : SyncBackend {
+
+    val unsubscribed = mutableListOf<String>()
+    var unsubscribeError: SyncException? = null
+
+    override suspend fun unsubscribe(podcastUuid: String) {
+        unsubscribeError?.let { throw it }
+        unsubscribed += podcastUuid
+    }
 
     val episodeRequests = mutableListOf<String>()
     val newEpisodeRequests = mutableListOf<Map<String, String>>()
@@ -112,6 +121,21 @@ class LibraryRepositoryTest {
         assertEquals("Show One", podcastDao.get("p1")?.title)
         assertEquals(2, podcastDao.get("p1")?.episodeCount)
         assertEquals(2, episodeDao.store.value.size)
+    }
+
+    @Test
+    fun `a clean refresh records when it ran, and a failed one doesn't`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+        )
+        val repository = repo(backend, now = 7000L)
+        repository.refresh()
+        assertEquals(7000L, repository.refreshedAt.first())
+
+        backend.subscriptionsError = SyncException.Network(java.io.IOException("offline"))
+        repo(backend, now = 9000L).refresh()
+        assertEquals(7000L, repository.refreshedAt.first())
     }
 
     @Test
@@ -527,6 +551,23 @@ class LibraryRepositoryTest {
     }
 
     @Test
+    fun `on mobile data, a failed new-episode call keeps the saved catalogs instead of fetching them all`() = runTest {
+        seed(stored("old1", "p1"), stored("old2", "p2"))
+        syncMeta.put(SyncMetaEntity(watermarkKey, "1"))
+        val backend = twoShows(mapOf("p1" to listOf(remoteEpisode("n1", "p1")))).apply {
+            newEpisodesError = SyncException.Network(java.io.IOException("down"))
+        }
+        val repository = LibraryRepository(
+            backend, podcastDao, episodeDao, syncMeta, now = { now }, unmetered = { false },
+        )
+        repository.refresh()
+
+        assertEquals(emptyList(), backend.episodeRequests)
+        assertEquals("old1", episodeDao.get("old1")?.uuid)
+        assertIs<RefreshState.Failed>(repository.refreshState.value)
+    }
+
+    @Test
     fun `a failed change pull keeps the old watermark and says so`() = runTest {
         seed(stored("old1", "p1"))
         syncMeta.put(SyncMetaEntity(watermarkKey, "4242"))
@@ -566,5 +607,52 @@ class LibraryRepositoryTest {
         assertEquals("Renamed", p1.title)
         assertEquals("New Author", p1.author)
         assertEquals(77, p1.dateAdded)
+    }
+
+    @Test
+    fun `unsubscribing removes the show and its downloads once the server agrees`() = runTest {
+        val download = java.io.File.createTempFile("episode", ".mp3")
+        podcastDao.upsertAll(listOf(PodcastEntity("p1", "Show One", updatedAt = 1), PodcastEntity("p2", "Show Two", updatedAt = 1)))
+        episodeDao.insertIgnore(
+            listOf(
+                EpisodeEntity("e1", "p1", "One", 1, audioUrl = "u", filePath = download.path),
+                EpisodeEntity("e2", "p2", "Two", 1, audioUrl = "u"),
+            ),
+        )
+        val pruned = mutableListOf<Set<String>>()
+        val removed = mutableListOf<String>()
+        val backend = FakeBackend()
+        val repository = LibraryRepository(
+            backend, podcastDao, episodeDao, syncMeta,
+            pruneShowPrefs = { pruned += it },
+            onShowRemoved = { removed += it },
+        )
+
+        assertTrue(repository.unsubscribe("p1"))
+
+        assertEquals(listOf("p1"), backend.unsubscribed)
+        assertEquals(listOf("p2"), podcastDao.allUuids())
+        assertEquals(listOf("e2"), episodeDao.store.value.keys.toList())
+        assertFalse(download.exists())
+        assertEquals(listOf(setOf("p2")), pruned)
+        assertEquals(listOf("p1"), removed)
+    }
+
+    @Test
+    fun `a failed unsubscribe leaves everything on the phone`() = runTest {
+        val download = java.io.File.createTempFile("episode", ".mp3")
+        podcastDao.upsertAll(listOf(PodcastEntity("p1", "Show One", updatedAt = 1)))
+        episodeDao.insertIgnore(listOf(EpisodeEntity("e1", "p1", "One", 1, audioUrl = "u", filePath = download.path)))
+        val backend = FakeBackend().apply { unsubscribeError = SyncException.Network(java.io.IOException("offline")) }
+        var pruned = false
+        val repository = LibraryRepository(backend, podcastDao, episodeDao, syncMeta, pruneShowPrefs = { pruned = true })
+
+        assertFalse(repository.unsubscribe("p1"))
+
+        assertEquals(listOf("p1"), podcastDao.allUuids())
+        assertEquals(listOf("e1"), episodeDao.store.value.keys.toList())
+        assertTrue(download.exists())
+        assertFalse(pruned)
+        download.delete()
     }
 }

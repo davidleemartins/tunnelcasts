@@ -9,6 +9,16 @@ import kotlinx.serialization.json.JsonPrimitive
 internal class EmptyRequestDto
 
 @Serializable
+internal data class PodcastUuidRequestDto(
+    @SerialName("uuid") val uuid: String,
+)
+
+@Serializable
+internal data class ShowNotesResponseDto(
+    @SerialName("show_notes") val showNotes: String? = null,
+)
+
+@Serializable
 internal data class PodcastListRequestDto(
     @SerialName("v") val v: String = "1",
 )
@@ -101,6 +111,16 @@ internal data class UpNextChangeDto(
     @SerialName("url") val url: String? = null,
     @SerialName("published") val published: String? = null,
     @SerialName("podcast") val podcast: String? = null,
+    @SerialName("episodes") val episodes: List<UpNextReplaceEpisodeDto>? = null,
+)
+
+/** One episode in a REPLACE change's full order. */
+@Serializable
+internal data class UpNextReplaceEpisodeDto(
+    @SerialName("uuid") val uuid: String,
+    @SerialName("title") val title: String,
+    @SerialName("url") val url: String,
+    @SerialName("podcast") val podcast: String,
 )
 
 @Serializable

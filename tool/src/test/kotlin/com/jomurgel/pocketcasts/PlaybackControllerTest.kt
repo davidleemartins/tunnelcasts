@@ -12,22 +12,26 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueChange
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueEpisode
 import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
+import com.jomurgel.pocketcasts.playback.PROGRESS_PUSH_INTERVAL_MS
 import com.jomurgel.pocketcasts.playback.PROGRESS_SAMPLE_INTERVAL_MS
 import com.jomurgel.pocketcasts.playback.PlayNowResult
 import com.jomurgel.pocketcasts.playback.PlaybackController
 import com.jomurgel.pocketcasts.playback.PlayerHandle
 import com.jomurgel.pocketcasts.playback.QUEUE_SETTLE_MS
 import com.jomurgel.pocketcasts.playback.SEEK_READY_TIMEOUT_MS
+import com.jomurgel.pocketcasts.playback.SleepTimer
 import com.thelightphone.sdk.audio.LightAudioError
+import com.thelightphone.sdk.audio.LightAudioErrorKind
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioSource
-import com.jomurgel.pocketcasts.playback.SleepTimer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -58,7 +62,11 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
     /** Length the loaded item turns out to have, or null if it never reports one. */
     var itemDurationMs: Long? = 1_800_000L
 
-    override suspend fun awaitReady(): Boolean = ready
+    /** When set, the player takes until this completes to connect. */
+    var readyGate: CompletableDeferred<Boolean>? = null
+    var released = false
+
+    override suspend fun awaitReady(): Boolean = readyGate?.await() ?: ready
     override fun setMediaQueue(items: List<LightAudioItem>, startIndex: Int) {
         loads++
         queue = items
@@ -89,7 +97,9 @@ private class FakePlayerHandle(private val scope: CoroutineScope) : PlayerHandle
 
     override fun skipBack() = Unit
     override fun skipForward() = Unit
-    override fun release() = Unit
+    override fun release() {
+        released = true
+    }
 }
 
 private fun episode(
@@ -109,6 +119,8 @@ private fun queueItem(uuid: String) = QueueItem(uuid, "p1", "Episode $uuid", "ht
 private fun FakePlayerHandle.titles() = queue.map { it.metadata?.title }
 
 private class NoopQueueBackend : SyncBackend {
+    override suspend fun unsubscribe(podcastUuid: String) = Unit
+
     override suspend fun fetchSubscriptions(): List<RemotePodcast> = emptyList()
     override suspend fun fetchEpisodes(podcastUuid: String): List<RemoteEpisode> = emptyList()
     override suspend fun fetchInProgress(): List<RemoteEpisodeState> = emptyList()
@@ -165,6 +177,47 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `playing an episode that's already played starts it from the beginning`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(
+            this, progressRepo(), queue,
+            episodeLookup = { episodeDao.get(it) },
+        )
+        val played = episode(positionSec = 1_800).copy(playStatus = PlayStatus.COMPLETE)
+        episodeDao.insertIgnore(listOf(played))
+        assertTrue(controller.attach { handle })
+
+        controller.play(played, "Show One")
+        runCurrent()
+
+        assertEquals(null, handle.seekedToMs)
+        assertTrue(handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `pause works while the audio is still loading`() = runTest {
+        val handle = FakePlayerHandle(this)
+        handle.autoPlayOnPlay = false
+        val controller = PlaybackController(
+            this, progressRepo(), queue,
+            episodeLookup = { episodeDao.get(it) },
+        )
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        assertTrue(controller.isPreparing.value)
+
+        controller.togglePlayPause()
+        handle.autoPlayOnPlay = true
+        runCurrent()
+
+        assertEquals(false, controller.isPreparing.value)
+        assertEquals(false, handle.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
     fun `near-start positions do not seek`() = runTest {
         val handle = FakePlayerHandle(this)
         val controller = PlaybackController(
@@ -215,6 +268,48 @@ class PlaybackControllerTest {
         handle.pause()
         runCurrent()
         assertEquals(21, pendingDao.rows["e1"]?.positionSec)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `while playing, progress is saved every sample but pushed only on pause and every few minutes`() = runTest {
+        var pushes = 0
+        val repo = ProgressRepository(episodeDao, pendingDao, syncApi = null, schedulePush = { pushes++ }, now = { 99L })
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(
+            this, repo, queue,
+            episodeLookup = { episodeDao.get(it) },
+            elapsedNow = { testScheduler.currentTime },
+        )
+        episodeDao.insertIgnore(listOf(episode(durationSec = 3_600)))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(durationSec = 3_600), "Show One")
+        runCurrent()
+        val afterStart = pushes
+
+        fun listen(samples: Int) = repeat(samples) {
+            handle.positionMs.value += PROGRESS_SAMPLE_INTERVAL_MS
+            advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+        }
+        val perPush = (PROGRESS_PUSH_INTERVAL_MS / PROGRESS_SAMPLE_INTERVAL_MS).toInt()
+
+        // Short of the push interval: every sample saved, none pushed.
+        listen(perPush - 1)
+        assertEquals((perPush - 1) * 15L, pendingDao.rows["e1"]?.positionSec)
+        assertEquals(afterStart, pushes)
+
+        // The sample that reaches it goes out, and the count starts again.
+        listen(1)
+        assertEquals(afterStart + 1, pushes)
+        listen(perPush - 1)
+        assertEquals(afterStart + 1, pushes)
+
+        // Pausing always pushes.
+        handle.positionMs.value += 5_000
+        handle.pause()
+        runCurrent()
+        assertEquals(afterStart + 2, pushes)
         controller.shutdownForTest()
     }
 
@@ -278,6 +373,36 @@ class PlaybackControllerTest {
         assertTrue(handle.isPlaying.value)
         assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
         assertEquals("e1", queue.head()?.episodeUuid)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `starting an episode uses the default speed, and the speed button doesn't change the default`() = runTest {
+        val handle = FakePlayerHandle(this)
+        var defaultSpeed = 1.2f
+        val controller = PlaybackController(
+            this,
+            progressRepo(),
+            queue,
+            episodeLookup = { episodeDao.get(it) },
+            defaultSpeed = { defaultSpeed },
+        )
+
+        controller.playNow(episode(), "Show One") { handle }
+        runCurrent()
+        assertEquals(1.2f, controller.speed.value)
+        assertEquals(1.2f, handle.speed)
+
+        controller.cycleSpeed()
+        assertEquals(1.5f, handle.speed)
+        assertEquals(1.2f, defaultSpeed)
+
+        // The next episode started goes back to the default, whatever it is now.
+        defaultSpeed = 1.8f
+        controller.play(episode(uuid = "e2"), "Show One")
+        runCurrent()
+        assertEquals(1.8f, controller.speed.value)
+        assertEquals(1.8f, handle.speed)
         controller.shutdownForTest()
     }
 
@@ -471,12 +596,10 @@ class PlaybackControllerTest {
         queue.playLast(queueItem("e3"))
         advanceTimeBy(QUEUE_SETTLE_MS + 1)
         runCurrent()
-        handle.autoPlayOnPlay = true
-        controller.togglePlayPause()
-        runCurrent()
 
         assertEquals(listOf("Episode", "Episode e2", "Episode e3"), handle.titles())
         assertEquals(95_000L, handle.positionMs.value)
+        // Still on its way back, not stopped: the second reload saw the first's buffering as playing.
         assertTrue(controller.isPreparing.value || handle.isPlaying.value)
         controller.shutdownForTest()
     }
@@ -514,6 +637,63 @@ class PlaybackControllerTest {
 
         assertEquals("e1", controller.nowPlaying.value?.episodeUuid)
         assertEquals(listOf("e1"), queue.queue.value.map { it.episodeUuid })
+        // Saved as still in progress, by the file's length, not finished by the listed one.
+        assertEquals(PlayStatus.IN_PROGRESS, pendingDao.rows["e1"]?.status)
+        assertEquals(PlayStatus.IN_PROGRESS, episodeDao.get("e1")?.playStatus)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `a player that's still connecting when its caller goes away is let go, and the next one works`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        val slow = FakePlayerHandle(this).apply { readyGate = CompletableDeferred() }
+        val leaving = launch { controller.attach { slow } }
+        runCurrent()
+        leaving.cancel()
+        runCurrent()
+        assertTrue(slow.released)
+
+        val good = FakePlayerHandle(this)
+        assertTrue(controller.attach { good })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        assertTrue(good.isPlaying.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `resetting for a new account forgets the last one's error and place`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+        handle.positionMs.value = 600_000L
+        handle.error.value = LightAudioError(LightAudioErrorKind.Source, "IO_NETWORK", 0)
+        runCurrent()
+
+        controller.reset()
+        runCurrent()
+
+        assertEquals(null, controller.error.value)
+        assertEquals(0L, controller.positionMs.value)
+        assertEquals(0L, controller.durationMs.value)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `two screens connecting at once share one player`() = runTest {
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        var made = 0
+        val handle = FakePlayerHandle(this).apply { readyGate = CompletableDeferred() }
+        val first = async { controller.attach { made++; handle } }
+        val second = async { controller.attach { made++; handle } }
+        runCurrent()
+        handle.readyGate!!.complete(true)
+
+        assertTrue(first.await())
+        assertTrue(second.await())
+        assertEquals(1, made)
         controller.shutdownForTest()
     }
 
@@ -622,6 +802,47 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun `seeking moves the player and the shown position together`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode()))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        runCurrent()
+
+        controller.seekTo(600_000)
+        assertEquals(600_000L, handle.seekedToMs)
+        assertEquals(600_000L, controller.positionMs.value)
+
+        controller.seekTo(-10)
+        assertEquals(0L, handle.seekedToMs)
+        controller.shutdownForTest()
+    }
+
+    @Test
+    fun `mark all played finishes every one, moves the player on, and empties them from Up Next`() = runTest {
+        val handle = FakePlayerHandle(this)
+        val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
+        episodeDao.insertIgnore(listOf(episode(), episode(uuid = "e2"), episode(uuid = "e3"), episode(uuid = "other")))
+        assertTrue(controller.attach { handle })
+        controller.play(episode(), "Show One")
+        queue.playLast(queueItem("e2"))
+        queue.playLast(queueItem("other"))
+        advanceTimeBy(QUEUE_SETTLE_MS + 1)
+        runCurrent()
+
+        controller.markAllPlayed(listOf(episode(), episode(uuid = "e2"), episode(uuid = "e3")))
+        advanceTimeBy(PROGRESS_SAMPLE_INTERVAL_MS * 2)
+        runCurrent()
+
+        assertEquals("other", controller.nowPlaying.value?.episodeUuid)
+        assertEquals(listOf("other"), queue.queue.value.map { it.episodeUuid })
+        listOf("e1", "e2", "e3").forEach { assertEquals(PlayStatus.COMPLETE, pendingDao.rows[it]?.status, it) }
+        assertEquals(null, pendingDao.rows["other"]?.status?.takeIf { it == PlayStatus.COMPLETE })
+        controller.shutdownForTest()
+    }
+
+    @Test
     fun `marking an episode unplayed resets it to the start`() = runTest {
         val controller = PlaybackController(this, progressRepo(), queue, episodeLookup = { episodeDao.get(it) })
         episodeDao.insertIgnore(listOf(episode(positionSec = 900)))
@@ -681,7 +902,7 @@ class PlaybackControllerTest {
         handle.positionMs.value = 600_000L
 
         controller.cycleSleepTimer()
-        assertEquals("SLEEP 15:00", controller.sleepLabel())
+        assertEquals("15:00", controller.sleepLabel())
         advanceTimeBy(15 * minute - 2_000)
         runCurrent()
         assertTrue(handle.isPlaying.value)
@@ -709,7 +930,7 @@ class PlaybackControllerTest {
         advanceTimeBy(5 * minute)
         controller.togglePlayPause()
         runCurrent()
-        assertEquals("SLEEP 5:00", controller.sleepLabel())
+        assertEquals("5:00", controller.sleepLabel())
 
         advanceTimeBy(5 * minute + 2_000)
         runCurrent()

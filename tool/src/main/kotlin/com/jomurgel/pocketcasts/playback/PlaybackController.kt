@@ -4,6 +4,7 @@ import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
 import com.jomurgel.pocketcasts.data.db.EpisodeEntity
+import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.toQueueItem
 import com.thelightphone.sdk.audio.LightAudioError
 import com.thelightphone.sdk.audio.LightAudioItem
@@ -14,11 +15,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +40,13 @@ data class NowPlaying(
 )
 
 const val PROGRESS_SAMPLE_INTERVAL_MS = 15_000L
+
+/**
+ * While an episode plays, its position goes to Pocket Casts at most this often.
+ * Each sample is saved on the phone; pausing, stopping or moving to another
+ * episode pushes straight away. Pushing every sample kept the radio awake.
+ */
+const val PROGRESS_PUSH_INTERVAL_MS = 5 * 60_000L
 
 /** Skip seeking when resuming within the first few seconds. */
 const val RESUME_MIN_POSITION_SEC = 5L
@@ -72,6 +83,8 @@ class PlaybackController(
     private val podcastTitleLookup: suspend (String) -> String = { "" },
     /** Monotonic, so the sleep timer ignores changes to the phone's clock. */
     private val elapsedNow: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** The speed an episode starts at when the listener starts it. */
+    private val defaultSpeed: suspend () -> Float = { 1.0f },
     // Tunnelcasts: true for shows set to download through the tunnel, which never stream.
     private val noDirectStream: suspend (String) -> Boolean = { false },
 ) {
@@ -79,6 +92,9 @@ class PlaybackController(
     private var samplerJob: Job? = null
     private var mirrorJobs = mutableListOf<Job>()
     private var lastRecordedSec = -1L
+
+    /** When progress last went out, on [elapsedNow]'s clock; null until the first push. */
+    private var lastPushAtMs: Long? = null
 
     /** The QueueItems currently loaded into the player, by player index. */
     private var loadedQueue: List<QueueItem> = emptyList()
@@ -98,6 +114,12 @@ class PlaybackController(
 
     private val _positionMs = MutableStateFlow(0L)
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
+
+    /**
+     * [positionMs] cut to whole seconds, for what's drawn: the player reports
+     * four times a second, and the clocks only change once.
+     */
+    val shownPositionMs: Flow<Long> = _positionMs.map { it / 1000 * 1000 }.distinctUntilChanged()
 
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
@@ -119,19 +141,31 @@ class PlaybackController(
     val sleepTimer: StateFlow<SleepTimer> = _sleepTimer.asStateFlow()
     private var sleepJob: Job? = null
 
-    suspend fun attach(factory: () -> PlayerHandle): Boolean {
-        val existing = handle
-        if (existing != null) return true
+    /** Held while a player connects, so a second screen asking waits for it instead of making another. */
+    private val attaching = Mutex()
+
+    /**
+     * Connects the player if no screen has yet. Only a ready player is kept:
+     * if connecting fails, or the screen asking goes away part way, the half
+     * made one is released and the next caller starts clean.
+     */
+    suspend fun attach(factory: () -> PlayerHandle): Boolean = attaching.withLock {
+        if (handle != null) return true
         val fresh = factory()
-        handle = fresh
-        if (!fresh.awaitReady()) {
-            handle = null
+        val ready = try {
+            fresh.awaitReady()
+        } catch (stopped: Throwable) {
+            withContext(NonCancellable) { fresh.release() }
+            throw stopped
+        }
+        if (!ready) {
             fresh.release()
             return false
         }
+        handle = fresh
         fresh.speed = _speed.value
         mirror(fresh)
-        return true
+        true
     }
 
     /**
@@ -161,7 +195,7 @@ class PlaybackController(
         playerMutex.withLock {
             recordCurrent()
             upNextQueue.playNow(episode.toQueueItem())
-            startQueuePlayback(resumePositionSec = episode.positionSec, durationSec = episode.durationSec)
+            startQueuePlayback(resumePositionSec = episode.resumeFromSec(), durationSec = episode.durationSec)
         }
         scope.launch { upNextQueue.sync() }
     }
@@ -206,6 +240,22 @@ class PlaybackController(
         scope.launch { upNextQueue.sync() }
     }
 
+    /**
+     * Every one of [episodes] played, as Show settings' "mark all played" does.
+     * The one playing, if it's among them, moves on as [markPlayed] would; the
+     * rest leave Up Next and are recorded together, with one queue sync after.
+     */
+    suspend fun markAllPlayed(episodes: List<EpisodeEntity>) {
+        val playingUuid = _nowPlaying.value?.episodeUuid
+        val rest = episodes.filter { it.uuid != playingUuid }
+        // The others leave the queue first, so the player can't move on to one of them.
+        rest.forEach { upNextQueue.remove(it.uuid) }
+        progressRepository.recordAllCompleted(rest)
+        // markPlayed syncs the queue itself.
+        val playing = episodes.firstOrNull { it.uuid == playingUuid }
+        if (playing != null) markPlayed(playing) else scope.launch { upNextQueue.sync() }
+    }
+
     /** Back to the start and not started. If it's the one playing, it pauses there. */
     suspend fun markUnplayed(episode: EpisodeEntity) {
         playerMutex.withLock {
@@ -229,7 +279,7 @@ class PlaybackController(
             val known = episodeLookup(head.episodeUuid)
             recordCurrent()
             startQueuePlayback(
-                resumePositionSec = known?.positionSec ?: 0,
+                resumePositionSec = known?.resumeFromSec() ?: 0,
                 durationSec = known?.durationSec ?: 0,
             )
         }
@@ -289,12 +339,18 @@ class PlaybackController(
         loadedQueue = emptyList()
         lastKnownIndex = 0
         _isPreparing.value = false
+        // The last account's error and place mustn't show for the next one.
+        _error.value = null
+        _positionMs.value = 0
+        _durationMs.value = 0
+        lastPushAtMs = null
         handle?.stop()
     }
 
+    /** Pauses while audio plays or is still loading; otherwise plays. */
     fun togglePlayPause() {
         val player = handle ?: return
-        if (player.isPlaying.value) {
+        if (player.isPlaying.value || _isPreparing.value) {
             _isPreparing.value = false
             player.pause()
         } else {
@@ -311,9 +367,22 @@ class PlaybackController(
         handle?.skipForward()
     }
 
+    /** Jump to [positionMs] in the episode playing, as dragging the seek bar does. */
+    fun seekTo(positionMs: Long) {
+        val player = handle ?: return
+        val target = positionMs.coerceAtLeast(0)
+        player.seekTo(target)
+        _positionMs.value = target
+    }
+
     /** Steps through off, 15, 30 and 60 minutes, and the end of the episode. */
     fun cycleSleepTimer() {
         setSleepTimer(_sleepTimer.value.next(elapsedNow()))
+    }
+
+    /** A choice from the sleep timer list. */
+    fun chooseSleepTimer(choice: SleepChoice) {
+        setSleepTimer(choice.timer(elapsedNow()))
     }
 
     fun sleepLabel(): String = _sleepTimer.value.label(elapsedNow())
@@ -350,10 +419,14 @@ class PlaybackController(
         player.pause()
     }
 
+    /** This episode only; the default for the next one lives in Settings. */
     fun cycleSpeed() {
-        val next = SPEED_PRESETS[(SPEED_PRESETS.indexOf(_speed.value) + 1).mod(SPEED_PRESETS.size)]
-        _speed.value = next
-        handle?.speed = next
+        setSpeed(SPEED_PRESETS[(SPEED_PRESETS.indexOf(_speed.value) + 1).mod(SPEED_PRESETS.size)])
+    }
+
+    private fun setSpeed(speed: Float) {
+        _speed.value = speed
+        handle?.speed = speed
     }
 
     private suspend fun startQueuePlayback(resumePositionSec: Long, durationSec: Long) {
@@ -361,10 +434,14 @@ class PlaybackController(
         val queue = upNextQueue.queue.value
         if (queue.isEmpty()) return
         val startSec = resumePositionSec.takeIf { it > RESUME_MIN_POSITION_SEC } ?: 0
+        // Only here, where someone chose to start an episode: one that follows
+        // on by itself keeps whatever speed they've been listening at.
+        setSpeed(defaultSpeed())
         _isPreparing.value = true
         loadIntoPlayer(player, queue, startSec * 1000)
         player.play()
         lastRecordedSec = resumePositionSec
+        lastPushAtMs = elapsedNow()
         if (resumePositionSec > 0) {
             val current = queue.first()
             progressRepository.record(current.episodeUuid, current.podcastUuid, resumePositionSec, durationSec)
@@ -493,7 +570,7 @@ class PlaybackController(
         samplerJob = scope.launch {
             while (true) {
                 delay(PROGRESS_SAMPLE_INTERVAL_MS)
-                recordCurrent()
+                recordCurrent(pushNow = false)
             }
         }
     }
@@ -526,19 +603,37 @@ class PlaybackController(
         upNextQueue.sync()
     }
 
-    private suspend fun recordCurrent() {
+    /**
+     * Saves where the episode is. [pushNow] false is the sampler: it pushes only
+     * once [PROGRESS_PUSH_INTERVAL_MS] has passed since the last push.
+     */
+    private suspend fun recordCurrent(pushNow: Boolean = true) {
         if (settling) return
         val playing = _nowPlaying.value ?: return
         val positionSec = _positionMs.value / 1000
         if (positionSec == lastRecordedSec) return
         lastRecordedSec = positionSec
+        val now = elapsedNow()
+        val push = pushNow || lastPushAtMs.let { it == null || now - it >= PROGRESS_PUSH_INTERVAL_MS }
+        if (push) lastPushAtMs = now
         progressRepository.record(
             playing.episodeUuid,
             playing.podcastUuid,
             positionSec,
-            currentDurationMs(playing) / 1000,
+            recordedDurationMs(playing) / 1000,
+            push = push,
         )
     }
+
+    /**
+     * The length a saved position is measured against: the longer of the
+     * catalog's and the file's. A file with ads stitched in runs minutes past
+     * the listing, and measuring by the listing marked it played early. The
+     * file's figure can lag a switch of episode, but erring long only delays
+     * "played", which the end of the episode settles anyway.
+     */
+    private suspend fun recordedDurationMs(playing: NowPlaying): Long =
+        maxOf(currentDurationMs(playing), _durationMs.value)
 
     /**
      * The catalog's duration when we have one. The player's own figure lags a
@@ -547,6 +642,12 @@ class PlaybackController(
     private suspend fun currentDurationMs(playing: NowPlaying): Long =
         episodeLookup(playing.episodeUuid)?.durationSec?.takeIf { it > 0 }?.times(1000) ?: _durationMs.value
 }
+
+/**
+ * Where playing this episode starts. A played one starts over: its saved
+ * position is its end, and resuming there would finish it again at once.
+ */
+private fun EpisodeEntity.resumeFromSec(): Long = if (playStatus == PlayStatus.COMPLETE) 0 else positionSec
 
 sealed interface PlayNowResult {
     data object Started : PlayNowResult

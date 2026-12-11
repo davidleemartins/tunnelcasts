@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts.data
 
 import com.jomurgel.pocketcasts.data.db.DownloadState
 import com.jomurgel.pocketcasts.data.db.EpisodeDao
+import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.client.plugins.timeout
@@ -15,12 +16,19 @@ import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+data class Download(val episode: EpisodeEntity, val bytes: Long)
 
 /**
  * Serial episode downloader: one at a time (kind to the LP3 modem), streamed
@@ -35,6 +43,8 @@ class DownloadManager(
     private val scope: CoroutineScope,
     // Tunnelcasts: takes the downloads of shows set to "Download through tunnel". Null in Slowcast's own tests.
     private val tunnel: com.jomurgel.pocketcasts.tunnel.TunnelDownloader? = null,
+    /** The most a download that doesn't say its size may run to. */
+    private val maxUnsizedBytes: Long = 2L * 1024 * 1024 * 1024,
 ) {
     // Two stages so an episode shows as queued straight away, even while an
     // earlier download is still in flight.
@@ -51,6 +61,9 @@ class DownloadManager(
     private var transfer: Job? = null
 
     private class Request(val uuid: String, val generation: Long)
+    /** The episode being fetched right now, whose .part file the sweep must leave alone. */
+    @Volatile
+    private var downloading: String? = null
 
     init {
         downloadsDir.mkdirs()
@@ -124,6 +137,12 @@ class DownloadManager(
         sweepOrphans()
     }
 
+    /** Finished downloads, newest episode first, each with its size on disk. */
+    val downloads: Flow<List<Download>> = episodeDao.observeDownloaded()
+        .map { episodes -> episodes.map { Download(it, it.filePath?.let { path -> File(path).length() } ?: 0L) } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+
     /** Total bytes on disk across downloaded episodes. */
     suspend fun storageBytes(): Long =
         episodeDao.downloadedEpisodes().sumOf { episode ->
@@ -138,8 +157,9 @@ class DownloadManager(
             return
         }
         episodeDao.updateDownloadState(uuid, DownloadState.DOWNLOADING, 0, null)
-        val part = File(downloadsDir, "$uuid.part")
-        val destination = File(downloadsDir, "$uuid.mp3")
+        downloading = uuid
+        val part = File(downloadsDir, "${uuid.fileStem()}.part")
+        val destination = File(downloadsDir, "${uuid.fileStem()}.mp3")
         try {
             // Tunnelcasts: a tunnel show either downloads through the tunnel or fails here, never directly.
             val tunneled = tunnel?.downloadIfTunneled(uuid, episode.podcastUuid, episode.audioUrl, part) { percent ->
@@ -158,6 +178,8 @@ class DownloadManager(
                     throw IOException("HTTP ${response.status.value}")
                 }
                 val totalBytes = response.contentLength() ?: -1L
+                // A host that sends more than it said, or never stops, mustn't fill the phone.
+                val limit = if (totalBytes > 0) totalBytes + totalBytes / 10 else maxUnsizedBytes
                 val channel = response.bodyAsChannel()
                 var received = 0L
                 var lastReportedPercent = -1
@@ -168,6 +190,7 @@ class DownloadManager(
                         if (read == -1) break
                         output.write(buffer, 0, read)
                         received += read
+                        if (received > limit) throw IOException("more than the episode's size")
                         if (totalBytes > 0) {
                             val percent = ((received * 100) / totalBytes).toInt()
                             if (percent >= lastReportedPercent + 5) {
@@ -196,7 +219,8 @@ class DownloadManager(
      * downloaded rows whose file vanished go back to not-downloaded. */
     private suspend fun sweepOrphans() {
         val downloaded = episodeDao.downloadedEpisodes()
-        val claimed = downloaded.mapNotNull { it.filePath }.map { File(it).name }.toSet()
+        val claimed = downloaded.mapNotNull { it.filePath }.map { File(it).name }.toSet() +
+            listOfNotNull(downloading?.let { "${it.fileStem()}.part" })
         downloadsDir.listFiles()?.forEach { file ->
             if (file.name !in claimed) file.delete()
         }
