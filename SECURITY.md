@@ -4,7 +4,7 @@ Tunnelcasts is a copy of Slowcast for the Light Phone III. The one new thing it 
 
 I update this file at the end of every phase of the work. Anything marked **not built yet** or **untested** means exactly that.
 
-Status: **Phase 5, plus a speed pass, a hardening pass and Slowcast 0.3.0 merged in** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it and never stream. After each of their downloads it checks whether ads were added by comparing the file's length with the length the host lists. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. Nothing has been tested on a Light Phone III yet).
+Status: **Phase 5, plus a speed pass, a hardening pass and Slowcast 0.3.0 merged in** (the tool can take the config from Tool Manager, encrypt it with a Keystore key, test the tunnel and remove the config again, and shows you switch to "Download through tunnel" download only through it and never stream. After each of their downloads it checks whether ads were added by comparing the file's length with the length the host lists. The tunnel and the routing are tested in CI against a real WireGuard peer, and the config handling on the Android emulator. On one real Light Phone III, the config loaded, Test tunnel showed the VPN server's location, and a tunnel download finished and was marked ad-free. Releases are built by a workflow on `main`).
 
 ## What needs protecting
 
@@ -101,11 +101,11 @@ I'd rather know the gaps than pretend there aren't any.
 - **Spreaker can link the lookup to the download.** Both come from the VPN server's address within a few seconds of each other, so Spreaker can tell that whoever downloaded the episode also asked for its length. It doesn't see your real IP address for either.
 - **A resumed download asks for the rest of the file.** The server sees a second request for the same episode, starting at the byte where the first one stopped. Both go through the tunnel.
 - **The ad check is only as good as the listed length.** A file can be longer for reasons other than ads, and a host could list a length that already includes ads. Treat "has ads" and "ad-free" as a good guess, not proof.
-- **Light's dev signing key is public.** The APK this repo builds by default is signed with the dev key that ships in the Light SDK. Anyone can sign an APK with that key, so allowing it in Tool Manager's Developer Keys lets any APK signed with it install as if Light approved it. Sign real installs with your own key.
+- **Light's dev signing key is public.** The APK this repo builds by default is signed with the dev key that ships in the Light SDK. Anyone can sign an APK with that key, so allowing it in Tool Manager's Developer Keys lets any APK signed with it install as if Light approved it. Sign real installs with your own key. The APKs on the Releases page are signed with this same public key. `.github/workflows/release.yml` builds them from `main`, refuses to publish if the APK's package, version or signing key isn't what it expects, and puts a SHA-256 file next to each APK so you can check the download.
 
 ## Uploading the config safely
 
-Built, but only tested on the emulator so far.
+Tested on the emulator in CI and on one real Light Phone III.
 
 1. Generate a WireGuard config on the VPN provider's site.
 2. Connect the phone by USB if your LightOS has the USB option for Tool Manager, otherwise use a Wi-Fi network you trust. Never public or shared Wi-Fi.
@@ -161,10 +161,11 @@ Built, but only tested on the emulator so far.
 | A download whose tunnel session is closed at about 20 MB carries on in a new session and matches | CI (`wireguard` job, `resume` harness command) | Passes (broke at 19,680 KiB, carried on from there in a second session, 50 MiB in 2.10 s, hash matches) |
 | Test tunnel during a download: turned away, download untouched | Unit tests (`TunnelResumeTest`) and CI (`wireguard` job, `overlap` harness command) | Passes (turned away at once; the download finished in 1.62 s with no resumes and the hash matches). For comparison, CI also runs it without the guard: the second session got its answer, but the download stalled until a new handshake and took 30.36 s instead of about 2. It still finished and matched. |
 | Fuzz tests: config parser, IP and TCP layer, TCP mid-download, DNS reader, handshake, small readers | Unit tests (`FuzzTest`, 20,000 rounds in CI) | Passes |
-| Spreaker's real answer and redirect chain, and `MediaMetadataRetriever` on LightOS | A real Light Phone III (this project's CI can't reach Spreaker) | Needs the real phone |
-| The setting, the failure message, the player's note and the ad check marks on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Needs the real phone |
-| Keystore works on LightOS | A real Light Phone III | Needs the real phone |
-| Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Needs the real phone |
-| Tunnel shows the right location from the phone | A real Light Phone III | Needs the real phone |
+| Spreaker's real answer and redirect chain, and `MediaMetadataRetriever` on LightOS | A real Light Phone III (this project's CI can't reach Spreaker) | Passes on one phone (a tunnel download was marked ad-free, so both lengths were read) |
+| The setting, the failure message, the player's note and the ad check marks on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Partly: the setting and the ad-free mark work on one phone. The failure message and the player's note haven't been seen there yet. |
+| Keystore works on LightOS | A real Light Phone III | Passes on one phone (the config was stored and then used for Test tunnel and a download) |
+| Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Passes on one phone over USB (the upload was read and deleted). Wi-Fi not tried. |
+| Tunnel shows the right location from the phone | A real Light Phone III | Passes on one phone (country, city and IP shown) |
+| Release APK: right package, version and signing key, notes found, SHA-256 written | CI (`release.yml`, also on pull requests without publishing) | Added; runs in CI |
 
 The two lossy rows look slow, and that's mostly the server's side. On a link that drops packets at random, how fast a download goes is set by the sender's congestion control, not by the receiver. The CI test server most likely uses cubic, Linux's usual default, which slows down on every loss (that's a guess; the run doesn't print it). In local runs with cubic as the sender for both builds, a 40 ms, 1% loss link gave 2.9 Mbit/s before and after the speed pass. With a BBR sender on the same link it went from 17.3 to 123.2 Mbit/s, because SACK and the bigger window let it keep sending while holes get filled. Which one a podcast host's server uses isn't something Tunnelcasts can choose.

@@ -1,6 +1,6 @@
 # Tunnelcasts
 
-Status: in progress, not ready for everyday use. The tunnel works in CI against a real WireGuard server and on the Android emulator, but nothing has run on a real Light Phone III yet. Install steps come once there's a build worth installing.
+Status: working on a real Light Phone III. I loaded a config, Test tunnel showed the VPN server's location, and a tunnel show's episode downloaded and came back ad-free. That's one phone so far, so treat it as early.
 
 Tunnelcasts is [Slowcast](https://github.com/jomurgel/light-pocketcasts), jomurgel's Pocket Casts tool for the Light Phone III, plus one thing: episodes from shows you pick download through a WireGuard tunnel to a VPN server you choose. Some podcasts change their ads by location, so this lets you pick where those episodes come from. Everything else stays on your normal connection.
 
@@ -8,6 +8,8 @@ Tunnelcasts is [Slowcast](https://github.com/jomurgel/light-pocketcasts), jomurg
 - **Fails closed:** if the tunnel can't be used, the download fails and says why. It never falls back to your normal connection, and those shows don't stream.
 - **Ad check:** after each tunnel download it compares the file's length with the length the host lists, through the tunnel, and marks the episode "has ads", "ad-free" or "not checked".
 - **Light SDK rules:** the tunnel is plain Kotlin in `tool/`, using only libraries the SDK allows. It installs as its own tool (`com.davidleemartins.tunnelcasts`) next to Slowcast.
+
+**Install:** get the APK from [Releases](https://github.com/davidleemartins/tunnelcasts/releases/latest). With developer mode on for your Light account, open Tool Manager, go to Developer, Upload Tools and pick the APK. It's signed with the Light SDK's public development key, not by Light, so read the signing note in [SECURITY.md](../SECURITY.md) first. Light's [sideloading guide](../docs/sideloading/README.md) covers Developer Keys if your phone won't take it.
 
 The config holds your VPN account's private key. Read [SECURITY.md](../SECURITY.md) before you load one, and never post a config, key or log with one in it anywhere public.
 

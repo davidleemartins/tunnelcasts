@@ -1,0 +1,132 @@
+name: Release
+
+# Publishes a release when tool/lighttool.toml has a version that doesn't have
+# one yet. On pull requests it does everything except publish, so the build,
+# the checks and the notes are tried before anything merges.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PACKAGE: com.davidleemartins.tunnelcasts
+      # SHA-256 of the Light SDK's public development key (sdk/keys/lightsdk-dev.jks).
+      # Change this if releases are ever signed with another key.
+      SIGNER: b9c33e29b0ccad2bff11acab55f65a3c517ef4bc92cd9c77785366fa353d5f28
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read the version
+        id: version
+        run: |
+          name=$(sed -n 's/^versionName = "\(.*\)"$/\1/p' tool/lighttool.toml)
+          code=$(sed -n 's/^versionCode = \([0-9][0-9]*\)$/\1/p' tool/lighttool.toml)
+          [ -n "$name" ] && [ -n "$code" ] || { echo "Couldn't read the version from tool/lighttool.toml"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "tag=v$name" >> "$GITHUB_OUTPUT"
+          echo "Version $name (build $code)"
+
+      - name: Is there a release for it already?
+        id: exists
+        run: |
+          if gh release view "v${{ steps.version.outputs.name }}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+            echo "v${{ steps.version.outputs.name }} is already released."
+          else
+            echo "yes=false" >> "$GITHUB_OUTPUT"
+            echo "No release for v${{ steps.version.outputs.name }} yet."
+          fi
+
+      - name: Find the release notes
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        run: |
+          name='${{ steps.version.outputs.name }}'
+          code='${{ steps.version.outputs.code }}'
+          heading="## $name (build $code)"
+          grep -qxF "$heading" .github/RELEASE_NOTES.md || { echo "No \"$heading\" heading in .github/RELEASE_NOTES.md"; exit 1; }
+          awk -v h="$heading" '$0 == h {on = 1; next} on && /^## / {exit} on {print}' .github/RELEASE_NOTES.md > "$RUNNER_TEMP/notes.md"
+          [ -n "$(tr -d '[:space:]' < "$RUNNER_TEMP/notes.md")" ] || { echo "The notes under \"$heading\" are empty"; exit 1; }
+          cat "$RUNNER_TEMP/notes.md"
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        with:
+          packages: 'platform-tools'
+
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+
+      - name: Unit tests and release APK
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        run: ./gradlew -DlightSdk.toolOnly=true --stacktrace :tool:testDebugUnitTest :tool:assembleRelease
+
+      - name: Check the APK
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        run: |
+          shopt -s nullglob
+          apks=(tool/build/outputs/apk/release/*.apk)
+          [ "${#apks[@]}" -eq 1 ] || { echo "Expected one release APK, found ${#apks[@]}"; exit 1; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Using $tools"
+          badging=$("$tools/aapt2" dump badging "${apks[0]}" | head -1)
+          echo "$badging"
+          expected="package: name='$PACKAGE' versionCode='${{ steps.version.outputs.code }}' versionName='${{ steps.version.outputs.name }}'"
+          case "$badging" in
+            "$expected"*) ;;
+            *) echo "The APK's package or version isn't $PACKAGE ${{ steps.version.outputs.name }} (build ${{ steps.version.outputs.code }})"; exit 1 ;;
+          esac
+          "$tools/apksigner" verify --print-certs "${apks[0]}" > "$RUNNER_TEMP/certs.txt"
+          signers=$(grep -c 'certificate SHA-256 digest' "$RUNNER_TEMP/certs.txt")
+          [ "$signers" -eq 1 ] || { echo "Expected one signer, found $signers"; exit 1; }
+          grep -qi "certificate SHA-256 digest: $SIGNER$" "$RUNNER_TEMP/certs.txt" || { echo "The APK isn't signed with the expected key"; cat "$RUNNER_TEMP/certs.txt"; exit 1; }
+          if "$tools/aapt2" dump xmltree --file AndroidManifest.xml "${apks[0]}" | grep -q 'android:debuggable.*=true'; then
+            echo "The release APK is debuggable"; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          out="tunnelcasts-${{ steps.version.outputs.name }}.apk"
+          cp "${apks[0]}" "$RUNNER_TEMP/out/$out"
+          (cd "$RUNNER_TEMP/out" && sha256sum "$out" > "$out.sha256" && cat "$out.sha256")
+
+      - name: APK for this run
+        if: steps.exists.outputs.yes != 'true' || github.event_name == 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tunnelcasts-${{ steps.version.outputs.name }}
+          path: ${{ runner.temp }}/out/
+
+      - name: Publish the release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.exists.outputs.yes != 'true'
+        run: |
+          name='${{ steps.version.outputs.name }}'
+          gh release create "v$name" \
+            "$RUNNER_TEMP/out/tunnelcasts-$name.apk" \
+            "$RUNNER_TEMP/out/tunnelcasts-$name.apk.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Tunnelcasts $name" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "v$name" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url, (.assets[].name)'
