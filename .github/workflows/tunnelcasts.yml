@@ -57,6 +57,21 @@ jobs:
           ./gradlew -DlightSdk.toolOnly=true --stacktrace
           :tool:testDebugUnitTest :tool:lintDebug :tool:assembleDebug :tool:assembleRelease
 
+      # TEMPORARY diagnostic for the "no file in Tunnel config" bug: how Light's file provider
+      # maps a Tool Manager folder to a path. Removed before merge.
+      - name: Inspect the Tool Manager file provider (temporary)
+        if: always()
+        run: |
+          set +e
+          aar=$(find ~/.gradle/caches -name 'client-android*.aar' | head -1)
+          echo "aar: $aar"
+          d=$(mktemp -d); unzip -q -o "$aar" -d "$d"; unzip -q -o "$d/classes.jar" -d "$d/c"
+          find "$d/c" -name '*.class' | sed "s|$d/c/||" | sort
+          for f in $(find "$d/c" -name '*FileProvider*.class' -o -name '*Shared*.class' | sort); do
+            echo "=== $f"; javap -p -c -constants -cp "$d/c" "$f" | grep -E 'class |public|private|protected|static|ldc|String |getfield|getstatic|invoke(virtual|static|special) .*(File|Dir|path|Path|resolve|list|open|query|insert|delete|getFilesDir|Context|substring|split|replace|segments|Segment)'
+          done
+          grep -n -A12 'lightfileprovider\|LightFileProvider' tool/build/intermediates/merged_manifests/debug/*/AndroidManifest.xml tool/build/intermediates/merged_manifest/debug/*/AndroidManifest.xml 2>/dev/null | head -40
+
       - name: Test report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
