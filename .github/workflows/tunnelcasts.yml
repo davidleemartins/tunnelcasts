@@ -70,6 +70,13 @@ jobs:
           for f in $(find "$d/c" -name '*FileProvider*.class' -o -name '*Shared*.class' | sort); do
             echo "=== $f"; javap -p -c -constants -cp "$d/c" "$f" | grep -E 'class |public|private|protected|static|ldc|String |getfield|getstatic|invoke(virtual|static|special) .*(File|Dir|path|Path|resolve|list|open|query|insert|delete|getFilesDir|Context|substring|split|replace|segments|Segment)'
           done
+          # Which class the release build calls "T" (the Test tunnel message showed "(T)").
+          echo "=== this branch: classes renamed to T"
+          grep -E -e '-> ([A-Za-z0-9_$]+\.)*T:$' tool/build/outputs/mapping/release/mapping.txt
+          echo "=== main d299b60: classes renamed to T"
+          git fetch -q --depth=50 origin main && git worktree add -q /tmp/main d299b60 \
+            && (cd /tmp/main && ./gradlew -q -DlightSdk.toolOnly=true :tool:assembleRelease) \
+            && grep -E -e '-> ([A-Za-z0-9_$]+\.)*T:$' /tmp/main/tool/build/outputs/mapping/release/mapping.txt
           grep -n -A12 'lightfileprovider\|LightFileProvider' tool/build/intermediates/merged_manifests/debug/*/AndroidManifest.xml tool/build/intermediates/merged_manifest/debug/*/AndroidManifest.xml 2>/dev/null | head -40
 
       - name: Test report

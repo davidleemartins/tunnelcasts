@@ -293,6 +293,8 @@ class TunnelBusyException : IOException("A tunnel download is running.")
 class TunnelUnavailableException(cause: IOException) : IOException(
     when (cause) {
         is java.net.SocketTimeoutException -> "The VPN server didn't answer."
+        // Matched by type: the release build renames our classes, so the name would read "T".
+        is WgProtocolException -> "The VPN server's replies didn't check out. The keys in the config may not match it."
         else -> if (cause.message?.startsWith("Couldn't look up") == true) {
             "Couldn't look up the VPN server's address."
         } else {

@@ -15,6 +15,7 @@ import com.jomurgel.pocketcasts.tunnel.TunnelConfigStore
 import com.jomurgel.pocketcasts.tunnel.TunnelConfigSummary
 import com.jomurgel.pocketcasts.tunnel.TunnelBusyException
 import com.jomurgel.pocketcasts.tunnel.TunnelUnavailableException
+import com.jomurgel.pocketcasts.tunnel.describeProbeFailure
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.SectionLabel
 import com.jomurgel.pocketcasts.ui.components.SettingsRow
@@ -124,8 +125,8 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
                 // Our own wording, never anything from the config.
                 TunnelTest.Failed("The tunnel didn't connect. ${e.message}")
             } catch (e: Exception) {
-                // The class name only; messages can carry details from the network.
-                TunnelTest.Failed("The test didn't get through (${e::class.simpleName}).")
+                // Our own words by type; messages can carry details from the network.
+                TunnelTest.Failed(describeProbeFailure(e))
             }
         }
     }
