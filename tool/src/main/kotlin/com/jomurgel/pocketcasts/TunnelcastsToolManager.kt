@@ -20,8 +20,9 @@ internal fun tunnelcastsToolManagerManifest(): ClientToolManifest = ClientToolMa
             FileBrowserSpec(
                 label = "Tunnel config",
                 path = TunnelConfigStore.UPLOAD_FOLDER,
-                headerText = "Upload your WireGuard .conf file here, then press Load config. " +
-                    "Tunnelcasts keeps it encrypted on the phone and deletes the uploaded copy.",
+                headerText = "Upload your WireGuard .conf file here. Tunnelcasts loads it by itself if it's " +
+                    "open, or the next time you open it, or press Load config. It keeps the config " +
+                    "encrypted on the phone and deletes the uploaded copy.",
             ),
             canBeBackedUp = false,
         ),
