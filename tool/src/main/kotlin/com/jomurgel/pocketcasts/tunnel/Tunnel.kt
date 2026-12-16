@@ -28,6 +28,15 @@ object Tunnel {
     /** Answers with the public IP, city and country it sees us coming from. */
     const val PROBE_URL = "https://ipinfo.io/json"
 
+    /**
+     * Asked only if [PROBE_URL] refuses, which a shared VPN address can make it do. Answers with
+     * the same "ip", "country" and "city" fields.
+     */
+    const val FALLBACK_PROBE_URL = "https://ifconfig.co/json"
+
+    /** The location sites "Test tunnel" asks, in order. */
+    val PROBE_URLS = listOf(PROBE_URL, FALLBACK_PROBE_URL)
+
     /** How many times a download that broke partway is picked up again. */
     const val MAX_RESUMES = 3
 
@@ -293,6 +302,8 @@ class TunnelBusyException : IOException("A tunnel download is running.")
 class TunnelUnavailableException(cause: IOException) : IOException(
     when (cause) {
         is java.net.SocketTimeoutException -> "The VPN server didn't answer."
+        // Matched by type: the release build renames our classes, so the name would read "T".
+        is WgProtocolException -> "The VPN server's replies didn't check out. The keys in the config may not match it."
         else -> if (cause.message?.startsWith("Couldn't look up") == true) {
             "Couldn't look up the VPN server's address."
         } else {

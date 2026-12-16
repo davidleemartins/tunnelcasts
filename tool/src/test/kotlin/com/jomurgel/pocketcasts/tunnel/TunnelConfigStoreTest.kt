@@ -123,6 +123,67 @@ class TunnelConfigStoreTest {
     }
 
     @Test
+    fun aHalfWrittenTempFileIsLeftAlone() {
+        // What a writer leaves while an upload is still landing. Reading or deleting it then
+        // would break the upload, so the import waits for the finished file.
+        upload(".vpn.conf.12345.tmp", conf.toByteArray().copyOf(40))
+
+        assertEquals(ImportResult.NothingWaiting, store.importWaiting())
+        assertFalse(store.hasWaitingUpload())
+        assertTrue(File(uploadDir, ".vpn.conf.12345.tmp").isFile, "the writer's temp file must stay")
+        assertFalse(store.hasConfig())
+
+        upload("vpn.conf", conf.toByteArray())
+        assertTrue(store.hasWaitingUpload())
+        assertIs<ImportResult.Imported>(store.importWaiting())
+        assertEquals(listOf(".vpn.conf.12345.tmp"), uploadDir.list()!!.toList())
+    }
+
+    @Test
+    fun loadConfigAfterTheToolAlreadyLoadedTheUploadSaysItIsLoaded() {
+        // The tool was open, so it loaded the upload the moment it landed. Pressing Load config
+        // afterwards finds an empty folder, and must say the config is loaded, not that the
+        // file is missing.
+        upload("vpn.conf", conf.toByteArray())
+        assertIs<ImportResult.Imported>(store.importWaiting())
+
+        val second = store.importWaiting()
+        assertEquals(ImportResult.NothingWaiting, second)
+        val outcome = loadConfigOutcome(second, store.summary()?.let { "Dec 16, 2026, 11:00 AM" })
+        assertTrue(outcome.succeeded)
+        assertTrue(outcome.message.contains("already loaded"), outcome.message)
+        assertTrue(outcome.message.contains("read your upload on Dec 16, 2026, 11:00 AM and deleted it"), outcome.message)
+    }
+
+    @Test
+    fun loadConfigWithNothingUploadedAndNothingStoredFails() {
+        val outcome = loadConfigOutcome(store.importWaiting(), store.summary()?.let { "a time" })
+        assertFalse(outcome.succeeded)
+        assertTrue(outcome.message.contains("no config is loaded"), outcome.message)
+    }
+
+    @Test
+    fun loadConfigMessagesNeverCarryTheFile() {
+        upload("vpn.conf", conf.toByteArray())
+        val imported = store.importWaiting()
+        val bad = conf.replace(b64(privateKey), b64(privateKey.copyOf(31)))
+        upload("bad.conf", bad.toByteArray())
+        val rejected = store.importWaiting()
+
+        for (result in listOf(imported, rejected, ImportResult.NothingWaiting, ImportResult.KeyStoreFailed, ImportResult.UploadNotDeleted)) {
+            for (loadedAt in listOf("Dec 16, 2026, 11:00 AM", null)) {
+                val message = loadConfigOutcome(result, loadedAt).message
+                assertFalse(message.contains("server.example.net"), message)
+                assertFalse(message.contains(b64(privateKey)), message)
+                assertFalse(message.contains(b64(privateKey.copyOf(31))), message)
+                assertFalse(message.contains(b64(psk)), message)
+            }
+        }
+        assertTrue(loadConfigOutcome(imported, "a time").succeeded)
+        assertFalse(loadConfigOutcome(rejected, "a time").succeeded)
+    }
+
+    @Test
     fun aBadUploadIsDeletedAndNothingIsStored() {
         // Looks like a config but the key is the wrong length. The error mustn't echo it.
         val bad = conf.replace(b64(privateKey), b64(privateKey.copyOf(31)))

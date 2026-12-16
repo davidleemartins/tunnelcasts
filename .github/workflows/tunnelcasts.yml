@@ -225,6 +225,12 @@ jobs:
           ci/wg-harness/build/install/wg-harness/bin/wg-harness probe --conf "$WORK/client-internet.conf" | tee "$WORK/probe.txt"
           grep -q '"ip"' "$WORK/probe.txt"
 
+      - name: Probe the second location site through the tunnel
+        run: |
+          ci/wg-harness/build/install/wg-harness/bin/wg-harness probe --conf "$WORK/client-internet.conf" \
+            --url https://ifconfig.co/json | tee "$WORK/probe2.txt"
+          grep -q '"ip"' "$WORK/probe2.txt" && grep -q '"country"' "$WORK/probe2.txt"
+
       # Loss and delay on the peer's side, from the kernel's netem. The first
       # is a plain lossy link. The second adds 15 ms of jitter, which also
       # reorders packets heavily. An earlier version of this test also sent 5%

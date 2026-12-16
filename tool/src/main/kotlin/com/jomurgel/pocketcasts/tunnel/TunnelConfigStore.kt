@@ -73,11 +73,19 @@ class TunnelConfigStore internal constructor(
 
     fun hasConfig(): Boolean = file.isFile
 
-    fun hasWaitingUpload(): Boolean = runCatching { uploads.names().isNotEmpty() }.getOrDefault(false)
+    fun hasWaitingUpload(): Boolean = runCatching { waitingNames().isNotEmpty() }.getOrDefault(false)
+
+    /**
+     * The uploads to read, leaving out a writer's half-finished temp file (".name.123.tmp", the
+     * SDK's own pattern), so an import that runs while an upload is still landing can't read
+     * part of it or delete it from under the writer.
+     */
+    private fun waitingNames(): List<String> =
+        uploads.names().filterNot { it.startsWith(".") && it.endsWith(".tmp") }
 
     @Synchronized
     fun importWaiting(): ImportResult {
-        val names = uploads.names()
+        val names = waitingNames()
         if (names.isEmpty()) return ImportResult.NothingWaiting
 
         // Every waiting file is read and deleted. If one of them is a good config it's the
