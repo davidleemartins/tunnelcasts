@@ -140,7 +140,7 @@ step "Tunnel screen"
 $UI tap "Set up tunnel"
 $UI wait "Config loaded" 30 || fail "Tunnel screen doesn't show the config"
 $UI wait "Server: " 5
-$UI wait "Uploaded " 5
+$UI wait "Read from your upload " 5
 $UI wait "Loaded the uploaded config" 5 || echo "(import message not shown; it may have been picked up before this screen)"
 shot 02-tunnel-loaded
 

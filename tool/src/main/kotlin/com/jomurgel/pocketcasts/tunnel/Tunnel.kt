@@ -28,6 +28,15 @@ object Tunnel {
     /** Answers with the public IP, city and country it sees us coming from. */
     const val PROBE_URL = "https://ipinfo.io/json"
 
+    /**
+     * Asked only if [PROBE_URL] refuses, which a shared VPN address can make it do. Answers with
+     * the same "ip", "country" and "city" fields.
+     */
+    const val FALLBACK_PROBE_URL = "https://ifconfig.co/json"
+
+    /** The location sites "Test tunnel" asks, in order. */
+    val PROBE_URLS = listOf(PROBE_URL, FALLBACK_PROBE_URL)
+
     /** How many times a download that broke partway is picked up again. */
     const val MAX_RESUMES = 3
 

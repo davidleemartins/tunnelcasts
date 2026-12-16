@@ -16,6 +16,7 @@ import com.jomurgel.pocketcasts.tunnel.TunnelConfigSummary
 import com.jomurgel.pocketcasts.tunnel.TunnelBusyException
 import com.jomurgel.pocketcasts.tunnel.TunnelUnavailableException
 import com.jomurgel.pocketcasts.tunnel.describeProbeFailure
+import com.jomurgel.pocketcasts.tunnel.firstLocationAnswer
 import com.jomurgel.pocketcasts.ui.components.BarAction
 import com.jomurgel.pocketcasts.ui.components.SectionLabel
 import com.jomurgel.pocketcasts.ui.components.SettingsRow
@@ -110,7 +111,7 @@ class TunnelViewModel(private val store: TunnelConfigStore) : LightViewModel<Uni
                     TunnelTest.Failed("No config is loaded.")
                 } else {
                     val body = try {
-                        Tunnel.probe(config)
+                        firstLocationAnswer(Tunnel.PROBE_URLS) { Tunnel.probe(config, it) }
                     } finally {
                         config.wipe()
                     }
@@ -194,7 +195,10 @@ class TunnelScreen(sealedActivity: SealedLightActivity) :
                     SettingsRow("Check for upload", viewModel::refresh)
                 } else {
                     Line("Config loaded")
-                    Line("Uploaded ${formatDate(current.uploadedAtMillis)}", secondary = true)
+                    Line(
+                        "Read from your upload ${formatDate(current.uploadedAtMillis)}. The upload was deleted.",
+                        secondary = true,
+                    )
                     Line("Server: ${current.endpointHost}", secondary = true)
 
                     SectionLabel("TEST")

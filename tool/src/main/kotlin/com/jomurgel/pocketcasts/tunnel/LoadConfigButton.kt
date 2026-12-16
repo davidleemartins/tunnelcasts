@@ -8,19 +8,19 @@ data class LoadConfigOutcome(val succeeded: Boolean, val message: String)
  * include anything from the file.
  *
  * The tool also loads an upload by itself when it's open, or when it next opens, so by the time
- * someone presses the button the file may already be loaded and gone. [configStored] says
- * whether a config is stored after the import ran, so that case reads as done, not as a
- * missing file.
+ * someone presses the button the file may already be loaded and gone. [loadedAt] is when the
+ * stored config was read from its upload, already formatted for the phone, or null if no config
+ * is stored, so that case reads as done, not as a missing file.
  */
-fun loadConfigOutcome(result: ImportResult, configStored: Boolean): LoadConfigOutcome = when (result) {
+fun loadConfigOutcome(result: ImportResult, loadedAt: String?): LoadConfigOutcome = when (result) {
     is ImportResult.Imported ->
         LoadConfigOutcome(true, "Config loaded. The uploaded file has been deleted.")
     ImportResult.NothingWaiting ->
-        if (configStored) {
+        if (loadedAt != null) {
             LoadConfigOutcome(
                 true,
-                "Your config is already loaded. Tunnelcasts loads an upload by itself when it's " +
-                    "open, then deletes the file, so there was nothing new to load.",
+                "Your config is already loaded. Tunnelcasts read your upload on $loadedAt and " +
+                    "deleted it, so there was nothing new to load.",
             )
         } else {
             LoadConfigOutcome(

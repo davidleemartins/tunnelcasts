@@ -175,7 +175,7 @@ class TunnelDownloader(
             is TunnelUnavailableException -> "Tunnel download failed: the tunnel didn't connect. ${e.message}"
             is TunnelHttpException -> "Tunnel download failed: the episode's server answered HTTP ${e.code}."
             is TunnelTooLargeException -> "Tunnel download failed: the server sent more than the episode's size, so it was stopped."
-            else -> "Tunnel download failed: the download through the tunnel stopped (${e::class.simpleName})."
+            else -> "Tunnel download failed: the download through the tunnel stopped (${failureKind(e)})."
         } + " Nothing was downloaded directly."
     }
 }

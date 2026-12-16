@@ -149,14 +149,15 @@ class TunnelConfigStoreTest {
 
         val second = store.importWaiting()
         assertEquals(ImportResult.NothingWaiting, second)
-        val outcome = loadConfigOutcome(second, store.hasConfig())
+        val outcome = loadConfigOutcome(second, store.summary()?.let { "Dec 16, 2026, 11:00 AM" })
         assertTrue(outcome.succeeded)
         assertTrue(outcome.message.contains("already loaded"), outcome.message)
+        assertTrue(outcome.message.contains("read your upload on Dec 16, 2026, 11:00 AM and deleted it"), outcome.message)
     }
 
     @Test
     fun loadConfigWithNothingUploadedAndNothingStoredFails() {
-        val outcome = loadConfigOutcome(store.importWaiting(), store.hasConfig())
+        val outcome = loadConfigOutcome(store.importWaiting(), store.summary()?.let { "a time" })
         assertFalse(outcome.succeeded)
         assertTrue(outcome.message.contains("no config is loaded"), outcome.message)
     }
@@ -170,16 +171,16 @@ class TunnelConfigStoreTest {
         val rejected = store.importWaiting()
 
         for (result in listOf(imported, rejected, ImportResult.NothingWaiting, ImportResult.KeyStoreFailed, ImportResult.UploadNotDeleted)) {
-            for (stored in listOf(true, false)) {
-                val message = loadConfigOutcome(result, stored).message
+            for (loadedAt in listOf("Dec 16, 2026, 11:00 AM", null)) {
+                val message = loadConfigOutcome(result, loadedAt).message
                 assertFalse(message.contains("server.example.net"), message)
                 assertFalse(message.contains(b64(privateKey)), message)
                 assertFalse(message.contains(b64(privateKey.copyOf(31))), message)
                 assertFalse(message.contains(b64(psk)), message)
             }
         }
-        assertTrue(loadConfigOutcome(imported, true).succeeded)
-        assertFalse(loadConfigOutcome(rejected, true).succeeded)
+        assertTrue(loadConfigOutcome(imported, "a time").succeeded)
+        assertFalse(loadConfigOutcome(rejected, "a time").succeeded)
     }
 
     @Test

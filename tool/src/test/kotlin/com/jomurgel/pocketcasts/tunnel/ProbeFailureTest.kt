@@ -57,3 +57,55 @@ class ProbeFailureTest {
         assertFalse(e.message!!.contains("WgProtocolException"))
     }
 }
+
+class LocationFallbackTest {
+    private fun run(block: suspend () -> String) = kotlinx.coroutines.runBlocking { block() }
+
+    @Test
+    fun theFirstSiteAnswersAndTheSecondIsNeverAsked() {
+        val asked = mutableListOf<String>()
+        val body = run { firstLocationAnswer(listOf("a", "b")) { asked += it; "answer from $it" } }
+        assertEquals("answer from a", body)
+        assertEquals(listOf("a"), asked)
+    }
+
+    @Test
+    fun aRefusalMovesOnToTheNextSite() {
+        val asked = mutableListOf<String>()
+        val body = run {
+            firstLocationAnswer(listOf("a", "b")) { asked += it; if (it == "a") throw TunnelHttpException(429) else "answer from $it" }
+        }
+        assertEquals("answer from b", body)
+        assertEquals(listOf("a", "b"), asked)
+    }
+
+    @Test
+    fun whenEverySiteRefusesTheLastRefusalIsThrown() {
+        val e = kotlin.test.assertFailsWith<TunnelHttpException> {
+            run { firstLocationAnswer(listOf("a", "b")) { throw TunnelHttpException(if (it == "a") 429 else 403) } }
+        }
+        assertEquals(403, e.code)
+    }
+
+    @Test
+    fun aTunnelProblemIsNotRetriedOnAnotherSite() {
+        val asked = mutableListOf<String>()
+        kotlin.test.assertFailsWith<SocketTimeoutException> {
+            run { firstLocationAnswer(listOf("a", "b")) { asked += it; throw SocketTimeoutException() } }
+        }
+        assertEquals(listOf("a"), asked)
+    }
+
+    @Test
+    fun theAppAsksIpinfoFirstThenOneOtherSite() {
+        assertEquals(listOf(Tunnel.PROBE_URL, Tunnel.FALLBACK_PROBE_URL), Tunnel.PROBE_URLS)
+        assertTrue(Tunnel.PROBE_URLS.all { it.startsWith("https://") })
+    }
+
+    @Test
+    fun downloadFailuresUseWordsNotClassNames() {
+        val m = TunnelDownloader.describe(WgProtocolException("authentication failed"))
+        assertTrue(m.contains("didn't check out"), m)
+        assertFalse(m.contains("WgProtocolException"), m)
+    }
+}
