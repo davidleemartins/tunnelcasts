@@ -164,7 +164,7 @@ Tested on the emulator in CI and on one real Light Phone III.
 | Spreaker's real answer and redirect chain, and `MediaMetadataRetriever` on LightOS | A real Light Phone III (this project's CI can't reach Spreaker) | Passes on one phone (a tunnel download was marked ad-free, so both lengths were read) |
 | The setting, the failure message, the player's note and the ad check marks on the phone's screens | A real Light Phone III (the emulator in CI has no Pocket Casts account to show episodes) | Partly: the setting and the ad-free mark work on one phone. The failure message and the player's note haven't been seen there yet. |
 | Keystore works on LightOS | A real Light Phone III | Passes on one phone (the config was stored and then used for Test tunnel and a download) |
-| Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Passes on one phone (the upload was read and deleted). USB not tried. |
+| Tool Manager upload of the config (Wi-Fi and USB) | A real Light Phone III | Passes on one phone over USB (the upload was read and deleted). Wi-Fi not tried. |
 | Tunnel shows the right location from the phone | A real Light Phone III | Passes on one phone (country, city and IP shown) |
 | Release APK: right package, version and signing key, notes found, SHA-256 written | CI (`release.yml`, also on pull requests without publishing) | Added; runs in CI |
 

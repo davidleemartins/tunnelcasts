@@ -18,4 +18,4 @@ I've run this on my own Light Phone III. The config loaded, Test tunnel showed t
 
 **Signing:** this APK is signed with the Light SDK's public development key, not by Light. Anyone can sign an APK with that key, so read the signing note in SECURITY.md before you let it onto your phone. `tunnelcasts-0.1.0.apk.sha256` has the checksum if you want to check the download.
 
-**Known limits:** a USB upload of the config hasn't been tried. The location sites Test tunnel asks can turn away lookups from busy VPN servers, and it'll say so in plain words if they do.
+**Known limits:** I've only loaded the config over USB, not Wi-Fi. The location sites Test tunnel asks can turn away lookups from busy VPN servers, and it'll say so in plain words if they do.
